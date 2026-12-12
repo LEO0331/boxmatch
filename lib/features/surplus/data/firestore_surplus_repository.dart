@@ -39,7 +39,8 @@ class FirestoreSurplusRepository
   final String? Function()? _currentRecipientUid;
   final Stream<String?>? _recipientUidChanges;
   final bool _directReservationReads;
-  final Future<List<Reservation>> Function(String uid)? _directReservationReader;
+  final Future<List<Reservation>> Function(String uid)?
+  _directReservationReader;
   final Map<String, Reservation> _reservationCache = {};
   String? _cacheOwner;
   List<Reservation>? _recipientSnapshot;
@@ -83,7 +84,9 @@ class FirestoreSurplusRepository
     if (currentRecipientUid == null || currentRecipientUid != claimerUid) {
       return null;
     }
-    return _recipientSnapshot?.map((item) => item.at(DateTime.now())).toList(growable: false);
+    return _recipientSnapshot
+        ?.map((item) => item.at(DateTime.now()))
+        .toList(growable: false);
   }
 
   static const Duration _defaultTimeout = Duration(seconds: 8);
@@ -158,7 +161,10 @@ class FirestoreSurplusRepository
           if (!doc.exists || doc.data() == null) {
             return null;
           }
-          final reservation = Reservation.fromMap(doc.data()!, id: doc.id).at(DateTime.now());
+          final reservation = Reservation.fromMap(
+            doc.data()!,
+            id: doc.id,
+          ).at(DateTime.now());
           if (_currentRecipientUid != null &&
               currentRecipientUid != reservation.claimerUid) {
             return null;
@@ -173,9 +179,11 @@ class FirestoreSurplusRepository
 
     final cached = _reservationCache[reservationId];
     if (cached != null &&
-        (_currentRecipientUid == null || currentRecipientUid == cached.claimerUid)) {
+        (_currentRecipientUid == null ||
+            currentRecipientUid == cached.claimerUid)) {
       return Stream<Reservation?>.multi((controller) {
-        if (_currentRecipientUid == null || currentRecipientUid == cached.claimerUid) {
+        if (_currentRecipientUid == null ||
+            currentRecipientUid == cached.claimerUid) {
           controller.add(cached.at(DateTime.now()));
         }
         final sub = docStream.listen(controller.add, onDone: controller.close);
@@ -344,7 +352,8 @@ class FirestoreSurplusRepository
     final reservation = Reservation.fromMap(map, id: id);
     _syncRecipientOwner();
     _invalidateRecipientSnapshot();
-    if (_currentRecipientUid == null || currentRecipientUid == reservation.claimerUid) {
+    if (_currentRecipientUid == null ||
+        currentRecipientUid == reservation.claimerUid) {
       _reservationCache[id] = reservation;
     }
     return reservation;
@@ -357,63 +366,87 @@ class FirestoreSurplusRepository
     _syncRecipientOwner();
     if (_currentRecipientUid != null &&
         (claimerUid.isEmpty || currentRecipientUid != claimerUid)) {
-      return Future.error(const PermissionDeniedException('Recipient identity unavailable.'));
+      return Future.error(
+        const PermissionDeniedException('Recipient identity unavailable.'),
+      );
     }
     final existing = _recipientPending;
     if (existing != null && _cacheOwner == claimerUid) return existing;
     final generation = _recipientGeneration;
     late final Future<List<Reservation>> pending;
-    pending = _readRecipientReservations(claimerUid).then((reservations) {
-      if (_currentRecipientUid != null && currentRecipientUid != claimerUid) {
-        throw const PermissionDeniedException('Recipient identity changed.');
-      }
-      if (generation == _recipientGeneration && _cacheOwner == claimerUid) {
-        _recipientSnapshot = List.unmodifiable(reservations);
-        _snapshotAt = DateTime.now();
-        for (final reservation in reservations) {
-          _reservationCache[reservation.id] = reservation;
-        }
-      }
-      return reservations;
-    }).catchError((Object error, StackTrace stackTrace) {
-      if (generation == _recipientGeneration && _cacheOwner == claimerUid) {
-        _recipientSnapshot = null;
-        _snapshotAt = null;
-      }
-      Error.throwWithStackTrace(error, stackTrace);
-    }).whenComplete(() {
-      if (identical(_recipientPending, pending)) _recipientPending = null;
-    });
+    pending = _readRecipientReservations(claimerUid)
+        .then((reservations) {
+          if (_currentRecipientUid != null &&
+              currentRecipientUid != claimerUid) {
+            throw const PermissionDeniedException(
+              'Recipient identity changed.',
+            );
+          }
+          if (generation == _recipientGeneration && _cacheOwner == claimerUid) {
+            _recipientSnapshot = List.unmodifiable(reservations);
+            _snapshotAt = DateTime.now();
+            for (final reservation in reservations) {
+              _reservationCache[reservation.id] = reservation;
+            }
+          }
+          return reservations;
+        })
+        .catchError((Object error, StackTrace stackTrace) {
+          if (generation == _recipientGeneration && _cacheOwner == claimerUid) {
+            _recipientSnapshot = null;
+            _snapshotAt = null;
+          }
+          Error.throwWithStackTrace(error, stackTrace);
+        })
+        .whenComplete(() {
+          if (identical(_recipientPending, pending)) _recipientPending = null;
+        });
     if (_cacheOwner == claimerUid) _recipientPending = pending;
     return pending;
   }
 
-  Future<List<Reservation>> _queryRecipientReservations(String claimerUid) async {
+  Future<List<Reservation>> _queryRecipientReservations(
+    String claimerUid,
+  ) async {
     final snapshot = await _reservationsRef
         .where('claimerUid', isEqualTo: claimerUid)
         .get(const GetOptions(source: Source.server));
     return snapshot.docs
-        .map((doc) => Reservation.fromMap(doc.data(), id: doc.id).at(DateTime.now()))
+        .map(
+          (doc) =>
+              Reservation.fromMap(doc.data(), id: doc.id).at(DateTime.now()),
+        )
         .toList();
   }
 
-  Future<List<Reservation>> _readRecipientReservations(String claimerUid) async {
+  Future<List<Reservation>> _readRecipientReservations(
+    String claimerUid,
+  ) async {
     if (_directReservationReads) {
       // The authenticated Firebase UID is authoritative, never a local fallback
       // ID. The Firestore rule independently enforces ownership on every query.
       if (currentRecipientUid == null || currentRecipientUid != claimerUid) {
-        throw const PermissionDeniedException('Recipient identity unavailable.');
+        throw const PermissionDeniedException(
+          'Recipient identity unavailable.',
+        );
       }
       try {
         final read = _directReservationReader ?? _queryRecipientReservations;
-        final reservations = (await read(claimerUid).timeout(_recipientReadTimeout)).toList();
-        if (reservations.any((reservation) => reservation.claimerUid != claimerUid)) {
-          throw const PermissionDeniedException('Unexpected reservation owner.');
+        final reservations = (await read(
+          claimerUid,
+        ).timeout(_recipientReadTimeout)).toList();
+        if (reservations.any(
+          (reservation) => reservation.claimerUid != claimerUid,
+        )) {
+          throw const PermissionDeniedException(
+            'Unexpected reservation owner.',
+          );
         }
         reservations.sort((a, b) => b.createdAt.compareTo(a.createdAt));
         return reservations;
       } on FirebaseException catch (error) {
-        if (error.code == 'permission-denied' || error.code == 'unauthenticated') {
+        if (error.code == 'permission-denied' ||
+            error.code == 'unauthenticated') {
           throw const PermissionDeniedException('Reservation access denied.');
         }
         throw const ApiUnavailableException('Cannot load reservations.');
@@ -559,7 +592,10 @@ class FirestoreSurplusRepository
         final response = await _http
             .post(
               uri,
-              headers: await _buildHeaders(includeAuth: includeAuth, boundAuth: boundAuth),
+              headers: await _buildHeaders(
+                includeAuth: includeAuth,
+                boundAuth: boundAuth,
+              ),
               body: jsonEncode(payload),
             )
             .timeout(_defaultTimeout);
@@ -623,7 +659,10 @@ class FirestoreSurplusRepository
     throw const ValidationException('Request failed.');
   }
 
-  Future<Map<String, String>> _buildHeaders({required bool includeAuth, bool boundAuth = false}) async {
+  Future<Map<String, String>> _buildHeaders({
+    required bool includeAuth,
+    bool boundAuth = false,
+  }) async {
     final headers = <String, String>{'content-type': 'application/json'};
     final tokenProvider = _idTokenProvider;
     if (!includeAuth || tokenProvider == null) {

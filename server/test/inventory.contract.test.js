@@ -29,13 +29,13 @@ async function create(total) {
 function reserve(id, actor, qty, key) {
   return request(app)
     .post('/recipient/listings/' + id + '/reserve')
-    .set('Authorization', '***' + actor)
+    .set('Authorization', 'Bearer ' + 'valid:' + actor)
     .send({ qty, disclaimerAccepted: true, idempotencyKey: key });
 }
 function cancel(reservationId, actor) {
   return request(app)
     .post('/recipient/reservations/' + reservationId + '/cancel')
-    .set('Authorization', '***' + actor)
+    .set('Authorization', 'Bearer ' + 'valid:' + actor)
     .send({});
 }
 function pickup(created, reservation) {

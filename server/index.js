@@ -12,6 +12,7 @@ const {
 } = require('./domain/inventory');
 const {
   expiryMillis,
+  isExpired,
   resolveListingStatus,
   resolveReservationStatus
 } = require('./domain/lifecycle');
@@ -1762,7 +1763,9 @@ app.post('/enterprise/listings/:listingId/confirm-pickup', async (req, res) => {
       const now = nowDate();
       if (
         resolveReservationStatus(reservationData.status, reservationData.expiresAt, now) !==
-        'reserved'
+          'reserved' ||
+        listingData.status === 'expired' ||
+        isExpired(listingData.expiresAt, now)
       ) {
         throw new Error('Reservation is not active.');
       }
@@ -1772,7 +1775,11 @@ app.post('/enterprise/listings/:listingId/confirm-pickup', async (req, res) => {
         });
       }
 
-      if (!validInventory(listingData) || !positiveQuantity(reservationData.qty)) {
+      if (
+        !validInventory(listingData) ||
+        !positiveQuantity(reservationData.qty) ||
+        reservationData.qty > listingData.quantityTotal - listingData.quantityRemaining
+      ) {
         throw new Error('Invalid stored inventory.');
       }
       let hasUnfulfilled;

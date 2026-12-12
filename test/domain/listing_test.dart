@@ -74,12 +74,21 @@ void main() {
 
   test('rejects invalid inventory and fails closed on unknown status', () {
     expect(
-      () => buildListing(remaining: 11, expiresAt: now.add(const Duration(hours: 2))),
+      () => buildListing(
+        remaining: 11,
+        expiresAt: now.add(const Duration(hours: 2)),
+      ),
       throwsArgumentError,
     );
-    final valid = buildListing(remaining: 2, expiresAt: now.add(const Duration(hours: 2)));
+    final valid = buildListing(
+      remaining: 2,
+      expiresAt: now.add(const Duration(hours: 2)),
+    );
     expect(() => valid.copyWith(quantityRemaining: -1), throwsArgumentError);
-    final parsed = Listing.fromMap({...valid.toMap(), 'status': 'unknown'}, id: valid.id);
+    final parsed = Listing.fromMap({
+      ...valid.toMap(),
+      'status': 'unknown',
+    }, id: valid.id);
     expect(parsed.canReserve(now), isFalse);
   });
 
