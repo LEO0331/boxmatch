@@ -27,7 +27,9 @@ class ReservationAttempts {
     if (existing != null) {
       final parts = existing.split(':');
       if (parts.length != 2 || parts.first != fingerprint) {
-        throw const ValidationException('Resolve the previous reservation attempt first.');
+        throw const ValidationException(
+          'Resolve the previous reservation attempt first.',
+        );
       }
       return parts.last;
     }

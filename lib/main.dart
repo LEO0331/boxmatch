@@ -57,12 +57,21 @@ Future<void> main() async {
         final dependencies = await bootstrapApp();
         runApp(BoxmatchApp(dependencies: dependencies));
       } catch (_) {
-        runApp(const MaterialApp(home: Scaffold(body: Center(
-          child: Padding(padding: EdgeInsets.all(24), child: Text(
-            'BoxMatch is temporarily unavailable. Please reload to retry.\n服務暫時無法使用，請重新載入。',
-            textAlign: TextAlign.center,
-          )),
-        ))));
+        runApp(
+          const MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'BoxMatch is temporarily unavailable. Please reload to retry.\n服務暫時無法使用，請重新載入。',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
       }
     },
     (error, stack) {

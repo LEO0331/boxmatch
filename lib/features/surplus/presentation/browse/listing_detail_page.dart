@@ -28,11 +28,12 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _uidFuture ??= AppScope.of(context).identityService.ensureRecipientUid()
-      .then((uid) {
-        if (mounted) setState(() {});
-        return uid;
-      });
+    _uidFuture ??= AppScope.of(context).identityService
+        .ensureRecipientUid()
+        .then((uid) {
+          if (mounted) setState(() {});
+          return uid;
+        });
   }
 
   Future<void> _reserve(Listing listing) async {
@@ -43,10 +44,14 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
     }
 
     final dependencies = AppScope.of(context);
-    setState(() { _busy = true; });
+    setState(() {
+      _busy = true;
+    });
 
     try {
-      final uid = await (_uidFuture ?? dependencies.identityService.ensureRecipientUid());
+      final uid =
+          await (_uidFuture ??
+              dependencies.identityService.ensureRecipientUid());
       final reservation = await dependencies.repository.reserveListing(
         listingId: listing.id,
         claimerUid: uid,
@@ -185,9 +190,15 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
               };
               final venue = venueMap[listing.venueId];
               final status = listing.resolvedStatus(DateTime.now());
-              final pending = repository is ReservationRecovery &&
-                  (repository as ReservationRecovery).hasPendingReservation(listing.id);
-              final canReserve = pending || (status == ListingStatus.active && listing.quantityRemaining > 0);
+              final pending =
+                  repository is ReservationRecovery &&
+                  (repository as ReservationRecovery).hasPendingReservation(
+                    listing.id,
+                  );
+              final canReserve =
+                  pending ||
+                  (status == ListingStatus.active &&
+                      listing.quantityRemaining > 0);
 
               return ListView(
                 padding: const EdgeInsets.all(16),
