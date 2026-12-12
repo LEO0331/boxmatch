@@ -18,6 +18,8 @@ BoxMatch is a deployed full-stack surplus-food matching platform for exhibitions
 
 See [engineering guardrails](docs/ops/engineering-guardrails.md) for local verification and release requirements.
 
+See [domain contracts](docs/ops/domain-contracts.md) for inventory, expiration and privacy invariants.
+
 ## Architecture and trust boundaries
 
 See the [overall security architecture diagram / 整體資安架構](docs/SECURITY_ARCHITECTURE.md) for the complete enforcement, observation and administrator-access boundaries.

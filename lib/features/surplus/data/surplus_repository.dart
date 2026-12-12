@@ -4,8 +4,6 @@ import '../domain/reservation.dart';
 import '../domain/venue.dart';
 
 abstract interface class SurplusRepository {
-  Future<void> ensureSeedData();
-
   Stream<List<Venue>> watchVenues();
 
   Stream<List<Listing>> watchActiveListings();
@@ -65,7 +63,8 @@ abstract interface class SurplusRepository {
     required String pickupCode,
   });
 
-  Future<int> reconcileExpiredListings();
+  /// Refresh derived availability without writing public Firestore documents.
+  Future<void> refreshAvailability();
 
   Future<void> addAbuseSignal({
     required String listingId,

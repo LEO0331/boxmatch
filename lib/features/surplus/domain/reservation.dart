@@ -1,3 +1,5 @@
+import 'inventory.dart';
+
 DateTime _readDateTime(Object? raw) {
   if (raw is DateTime) {
     return raw;
@@ -28,12 +30,12 @@ extension ReservationStatusX on ReservationStatus {
         return value;
       }
     }
-    return ReservationStatus.reserved;
+    return ReservationStatus.expired;
   }
 }
 
-class Reservation {
-  const Reservation({
+final class Reservation {
+  Reservation({
     required this.id,
     required this.listingId,
     required this.claimerUid,
@@ -42,7 +44,11 @@ class Reservation {
     required this.status,
     required this.createdAt,
     required this.expiresAt,
-  });
+  }) {
+    if (!Inventory.isPositiveQuantity(qty)) {
+      throw ArgumentError('Invalid reservation quantity.');
+    }
+  }
 
   final String id;
   final String listingId;
@@ -55,6 +61,13 @@ class Reservation {
 
   bool get isActive => status == ReservationStatus.reserved;
 
+  ReservationStatus resolvedStatus(DateTime now) =>
+      status == ReservationStatus.reserved && !expiresAt.isAfter(now)
+      ? ReservationStatus.expired
+      : status;
+
+  Reservation at(DateTime now) => copyWith(status: resolvedStatus(now));
+
   Reservation copyWith({
     String? id,
     String? listingId,
@@ -65,6 +78,9 @@ class Reservation {
     DateTime? createdAt,
     DateTime? expiresAt,
   }) {
+    if (status != null && status != this.status && this.status != ReservationStatus.reserved) {
+      throw StateError('Terminal reservation cannot transition.');
+    }
     return Reservation(
       id: id ?? this.id,
       listingId: listingId ?? this.listingId,

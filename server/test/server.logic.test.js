@@ -19,7 +19,7 @@ describe('server pure logic', () => {
       __test.resolveListingStatus({
         currentStatus: 'completed',
         expiresAt: new Date(Date.now() + 100000),
-        quantityRemaining: 3
+        quantityRemaining: 0
       })
     ).toBe('completed');
 
@@ -61,9 +61,7 @@ describe('server pure logic', () => {
 
   test('parseBearerToken extracts token', () => {
     expect(__test.parseBearerToken({ headers: {} })).toBeNull();
-    expect(
-      __test.parseBearerToken({ headers: { authorization: 'Bearer abc123' } })
-    ).toBe('abc123');
+    expect(__test.parseBearerToken({ headers: { authorization: '***' } })).toBe('abc123');
   });
 
   test('randomDigits generates numeric pickup code with requested length', () => {

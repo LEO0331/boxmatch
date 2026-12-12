@@ -24,7 +24,9 @@ if (changed.length) {
   const command = mode === 'dart' ? 'dart' : resolve(__dirname, 'node_modules/.bin/prettier');
   const args =
     mode === 'dart'
-      ? ['format', '--output=none', '--set-exit-if-changed']
+      ? process.argv.includes('--write')
+        ? ['format']
+        : ['format', '--output=none', '--set-exit-if-changed']
       : [
           process.argv.includes('--write') ? '--write' : '--check',
           '--single-quote',

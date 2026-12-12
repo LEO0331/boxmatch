@@ -53,7 +53,7 @@ after(async () => {
   await deleteApp(getApp());
 });
 
-async function createListing(quantityTotal) {
+async function createListing(quantityTotal, includeToken = false) {
   const now = Date.now();
   const response = await request(app)
     .post('/enterprise/listings/create')
@@ -71,7 +71,7 @@ async function createListing(quantityTotal) {
       }
     });
   assert.equal(response.status, 200, JSON.stringify(response.body));
-  return response.body.listingId;
+  return includeToken ? response.body : response.body.listingId;
 }
 function reserve(listingId, user, key) {
   return request(app)
@@ -138,4 +138,54 @@ test('concurrent identical operation keys return one reservation and decrement s
   assert.equal(state.listing.quantityRemaining, 1);
   assert.equal(state.reservations.length, 1);
   assert.equal(state.reservations[0].qty, 1);
+});
+
+test('pickup followed by cancellation reopens stock without premature listing completion', async () => {
+  const created = await createListing(2, true);
+  const listingId = created.listingId;
+  const a = await reserve(listingId, alice, 'pickup-a');
+  const b = await reserve(listingId, bob, 'cancel-b');
+  assert.equal(a.status, 200);
+  assert.equal(b.status, 200);
+  const first = a.body.reservation;
+  const pickup = await request(app)
+    .post('/enterprise/listings/' + listingId + '/confirm-pickup')
+    .send({ token: created.token, reservationId: first.id, pickupCode: first.pickupCode });
+  assert.equal(pickup.status, 200, JSON.stringify(pickup.body));
+  let state = await inventory(listingId);
+  assert.equal(state.listing.status, 'reserved');
+  assert.equal(state.listing.quantityRemaining, 0);
+  const cancellation = await cancel(b.body.reservation.id, bob);
+  assert.equal(cancellation.status, 200);
+  state = await inventory(listingId);
+  assert.equal(state.listing.status, 'active');
+  assert.equal(state.listing.quantityRemaining, 1);
+  assert.equal(state.reservations.filter((r) => r.status === 'completed').length, 1);
+});
+
+test('concurrent final pickups complete a listing only once all allocations are collected', async () => {
+  const created = await createListing(2, true);
+  const listingId = created.listingId;
+  // Separate principals keep the daily admission budgets independent of other scenarios.
+  const [firstUser, secondUser] = await Promise.all([signIn(), signIn()]);
+  const first = await reserve(listingId, firstUser, 'concurrent-pickup-a');
+  const second = await reserve(listingId, secondUser, 'concurrent-pickup-b');
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  const confirm = (r) =>
+    request(app)
+      .post('/enterprise/listings/' + listingId + '/confirm-pickup')
+      .send({ token: created.token, reservationId: r.id, pickupCode: r.pickupCode });
+  const results = await Promise.all([
+    confirm(first.body.reservation),
+    confirm(second.body.reservation)
+  ]);
+  assert.deepEqual(
+    results.map((result) => result.status),
+    [200, 200]
+  );
+  const state = await inventory(listingId);
+  assert.equal(state.listing.status, 'completed');
+  assert.equal(state.listing.quantityRemaining, 0);
+  assert.equal(state.reservations.filter((r) => r.status === 'completed').length, 2);
 });

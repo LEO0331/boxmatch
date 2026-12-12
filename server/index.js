@@ -3,8 +3,23 @@ const cors = require('cors');
 const express = require('express');
 const admin = require('./firebaseAdmin');
 const { readConfig } = require('./observability/config');
+const {
+  positiveQuantity,
+  validInventory,
+  allocate,
+  release,
+  resize
+} = require('./domain/inventory');
+const {
+  expiryMillis,
+  resolveListingStatus,
+  resolveReservationStatus
+} = require('./domain/lifecycle');
 const { createRequestIntelligence } = require('./observability/requestContext');
-const { createTrafficAnalytics, isTelemetryTransport } = require('./observability/trafficAnalytics');
+const {
+  createTrafficAnalytics,
+  isTelemetryTransport
+} = require('./observability/trafficAnalytics');
 const { createTelemetryMiddleware } = require('./observability/telemetryEndpoint');
 const { createTrafficQueryService } = require('./admin/trafficQueryService');
 const { createTrafficRoutes } = require('./admin/trafficRoutes');
@@ -31,9 +46,17 @@ const db = admin.firestore();
 const app = express();
 // Only operator-configured proxy addresses may supply client forwarding data.
 if (process.env.TRUST_PROXY_CIDRS) {
-  app.set('trust proxy', process.env.TRUST_PROXY_CIDRS.split(',').map((value) => value.trim()).filter(Boolean));
+  app.set(
+    'trust proxy',
+    process.env.TRUST_PROXY_CIDRS.split(',')
+      .map((value) => value.trim())
+      .filter(Boolean)
+  );
 }
-const CORS_ALLOWED_ORIGINS = (process.env.CORS_ALLOWED_ORIGINS || (process.env.NODE_ENV === 'production' ? 'https://leo0331.github.io' : ''))
+const CORS_ALLOWED_ORIGINS = (
+  process.env.CORS_ALLOWED_ORIGINS ||
+  (process.env.NODE_ENV === 'production' ? 'https://leo0331.github.io' : '')
+)
   .split(',')
   .map((origin) => origin.trim())
   .filter(Boolean);
@@ -60,8 +83,14 @@ function positiveLimit(value, fallback) {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 const UNVERIFIED_DAILY_LIMIT = positiveLimit(process.env.UNVERIFIED_DAILY_LIMIT, 5);
-const RECIPIENT_DAILY_RESERVATION_LIMIT = positiveLimit(process.env.RECIPIENT_DAILY_RESERVATION_LIMIT, 5);
-const LEGACY_RECIPIENT_DAILY_RESERVATION_LIMIT = positiveLimit(process.env.LEGACY_RECIPIENT_DAILY_RESERVATION_LIMIT, 2);
+const RECIPIENT_DAILY_RESERVATION_LIMIT = positiveLimit(
+  process.env.RECIPIENT_DAILY_RESERVATION_LIMIT,
+  5
+);
+const LEGACY_RECIPIENT_DAILY_RESERVATION_LIMIT = positiveLimit(
+  process.env.LEGACY_RECIPIENT_DAILY_RESERVATION_LIMIT,
+  2
+);
 const REQUIRE_ID_TOKEN = recipientIdTokenRequired();
 const DEFAULT_BADGE_RULES = {
   enabled: true,
@@ -110,10 +139,10 @@ function estimateKgFromItemType(itemType, qty) {
     normalized.includes('lunch') || normalized.includes('便當')
       ? 0.45
       : normalized.includes('drink') || normalized.includes('飲')
-      ? 0.3
-      : normalized.includes('snack') || normalized.includes('點心')
-      ? 0.2
-      : 0.35;
+        ? 0.3
+        : normalized.includes('snack') || normalized.includes('點心')
+          ? 0.2
+          : 0.35;
   return Number((Math.max(0, Number(qty) || 0) * weightPerUnit).toFixed(3));
 }
 
@@ -154,7 +183,10 @@ async function trackKpiEvent({
   }
 
   const incrementPatch = Object.fromEntries(
-    Object.entries(increments).map(([key, value]) => [key, admin.firestore.FieldValue.increment(value)])
+    Object.entries(increments).map(([key, value]) => [
+      key,
+      admin.firestore.FieldValue.increment(value)
+    ])
   );
 
   const dailyRef = db.collection(KPI_DAILY).doc(dayKey);
@@ -254,7 +286,9 @@ try {
 }
 let requestIntelligence;
 try {
-  requestIntelligence = createRequestIntelligence(requestIntelligenceConfig, { geoResolver: trafficAnalytics.geoResolver });
+  requestIntelligence = createRequestIntelligence(requestIntelligenceConfig, {
+    geoResolver: trafficAnalytics.geoResolver
+  });
 } catch (_) {
   // Optional telemetry cannot prevent the API from starting.
   requestIntelligence = { capture: () => null };
@@ -266,9 +300,15 @@ app.use((req, res, next) => {
   const telemetry = isTelemetryTransport(req);
   let enrich;
   try {
-    enrich = requestIntelligence.capture(req, telemetry && requestIntelligenceConfig.enableFrontendTelemetry
-      ? { skipVerification: true, skipBehavior: true, skipGeo: true } : {});
-  } catch (_) { /* fail open */ }
+    enrich = requestIntelligence.capture(
+      req,
+      telemetry && requestIntelligenceConfig.enableFrontendTelemetry
+        ? { skipVerification: true, skipBehavior: true, skipGeo: true }
+        : {}
+    );
+  } catch (_) {
+    /* fail open */
+  }
   const originalJson = res.json.bind(res);
 
   res.json = (body) => {
@@ -293,14 +333,34 @@ app.use((req, res, next) => {
     const level = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info';
     const route = requestRouteLabel(req);
     let intelligence = {};
-    try { intelligence = enrich?.({ route, method: req.method, status, ...(res.locals.trafficAdminOperation ? { skipBehavior: true } : {}) }) || {}; } catch (_) { /* fail open */ }
     try {
-      if (!res.locals.trafficAdminOperation) trafficAnalytics.recordApi({
-        ts: new Date().toISOString(), method: req.method, path: route, status,
-        aborted, telemetry, preflight: req.method === 'OPTIONS' && Boolean(req.headers.origin && req.headers['access-control-request-method']),
-        ...intelligence
-      });
-    } catch (_) { /* aggregation is independent from request handling */ }
+      intelligence =
+        enrich?.({
+          route,
+          method: req.method,
+          status,
+          ...(res.locals.trafficAdminOperation ? { skipBehavior: true } : {})
+        }) || {};
+    } catch (_) {
+      /* fail open */
+    }
+    try {
+      if (!res.locals.trafficAdminOperation)
+        trafficAnalytics.recordApi({
+          ts: new Date().toISOString(),
+          method: req.method,
+          path: route,
+          status,
+          aborted,
+          telemetry,
+          preflight:
+            req.method === 'OPTIONS' &&
+            Boolean(req.headers.origin && req.headers['access-control-request-method']),
+          ...intelligence
+        });
+    } catch (_) {
+      /* aggregation is independent from request handling */
+    }
 
     try {
       logEvent(level, 'http.request.completed', {
@@ -314,7 +374,9 @@ app.use((req, res, next) => {
         ...(aborted ? { aborted: true } : {}),
         ...intelligence
       });
-    } catch (_) { /* logging must not affect API processing */ }
+    } catch (_) {
+      /* logging must not affect API processing */
+    }
   };
   res.once('finish', () => complete(false));
   res.once('close', () => complete(!res.writableFinished));
@@ -327,7 +389,13 @@ let telemetryMiddleware;
 try {
   telemetryMiddleware = createTelemetryMiddleware(requestIntelligenceConfig, {
     corsMiddleware,
-    ownHosts: CORS_ALLOWED_ORIGINS.map((origin) => { try { return new URL(origin).hostname; } catch (_) { return ''; } }).filter(Boolean),
+    ownHosts: CORS_ALLOWED_ORIGINS.map((origin) => {
+      try {
+        return new URL(origin).hostname;
+      } catch (_) {
+        return '';
+      }
+    }).filter(Boolean),
     onVisit: (visit, req) => trafficAnalytics.acceptVisit(visit, req)
   });
 } catch (_) {
@@ -337,14 +405,23 @@ app.use('/telemetry/visit', telemetryMiddleware);
 let trafficAdminMiddleware;
 try {
   const queryService = createTrafficQueryService(requestIntelligenceConfig, { db });
-  trafficAdminMiddleware = createTrafficRoutes(requestIntelligenceConfig, { auth: admin.auth(), queryService, logEvent });
+  trafficAdminMiddleware = createTrafficRoutes(requestIntelligenceConfig, {
+    auth: admin.auth(),
+    queryService,
+    logEvent
+  });
 } catch (_) {
-  trafficAdminMiddleware = (_req, res) => res.set('Cache-Control', 'private, no-store').status(503).end();
+  trafficAdminMiddleware = (_req, res) =>
+    res.set('Cache-Control', 'private, no-store').status(503).end();
 }
-app.use('/admin/traffic', (req, res, next) => {
-  res.set('X-Robots-Tag', 'noindex, nofollow');
-  corsMiddleware(req, res, next);
-}, trafficAdminMiddleware);
+app.use(
+  '/admin/traffic',
+  (req, res, next) => {
+    res.set('X-Robots-Tag', 'noindex, nofollow');
+    corsMiddleware(req, res, next);
+  },
+  trafficAdminMiddleware
+);
 app.use(express.json({ limit: '1mb' }));
 app.use((req, res, next) => corsMiddleware(req, res, next));
 
@@ -361,16 +438,20 @@ app.use(['/enterprise', '/recipient'], (req, res, next) => {
     requestWindows.delete(entry);
   }
   let window = requestWindows.get(key);
-  if (window && window.until <= now) { requestWindows.delete(key); window = null; }
+  if (window && window.until <= now) {
+    requestWindows.delete(key);
+    window = null;
+  }
   if (!window) {
-    if (requestWindows.size >= 10000) return errorResponse(res, 429, 'Request limit reached.', 'REQUEST_LIMIT_REACHED');
+    if (requestWindows.size >= 10000)
+      return errorResponse(res, 429, 'Request limit reached.', 'REQUEST_LIMIT_REACHED');
     window = { count: 0, until: now + 60000 };
     requestWindows.set(key, window);
   }
-  if (++window.count > 300) return errorResponse(res, 429, 'Request limit reached.', 'REQUEST_LIMIT_REACHED');
+  if (++window.count > 300)
+    return errorResponse(res, 429, 'Request limit reached.', 'REQUEST_LIMIT_REACHED');
   next();
 });
-
 
 app.use('/recipient', async (req, res, next) => {
   const suppliedUid = req.body?.claimerUid;
@@ -378,7 +459,10 @@ app.use('/recipient', async (req, res, next) => {
   // reject this async Express 4 middleware outside its token-verification catch.
   if (suppliedUid != null && typeof suppliedUid !== 'string') {
     return errorResponse(
-      res, 400, 'claimerUid must be a string.', 'VALIDATION_CLAIMER_UID_INVALID'
+      res,
+      400,
+      'claimerUid must be a string.',
+      'VALIDATION_CLAIMER_UID_INVALID'
     );
   }
   const legacyUid = (suppliedUid || '').trim();
@@ -386,12 +470,7 @@ app.use('/recipient', async (req, res, next) => {
 
   if (!bearerToken) {
     if (REQUIRE_ID_TOKEN) {
-      return errorResponse(
-        res,
-        401,
-        'ID token is required.',
-        'AUTH_ID_TOKEN_REQUIRED'
-      );
+      return errorResponse(res, 401, 'ID token is required.', 'AUTH_ID_TOKEN_REQUIRED');
     }
     if (!legacyUid) {
       return errorResponse(
@@ -410,12 +489,7 @@ app.use('/recipient', async (req, res, next) => {
     const decoded = await admin.auth().verifyIdToken(bearerToken);
     const authUid = String(decoded?.uid || '').trim();
     if (!authUid) {
-      return errorResponse(
-        res,
-        401,
-        'Invalid ID token.',
-        'AUTH_ID_TOKEN_INVALID'
-      );
+      return errorResponse(res, 401, 'Invalid ID token.', 'AUTH_ID_TOKEN_INVALID');
     }
     if (legacyUid && legacyUid !== authUid) {
       return errorResponse(
@@ -432,12 +506,7 @@ app.use('/recipient', async (req, res, next) => {
     logServerError('recipient.auth.verify_id_token.failed', req, error, {
       reasonCode: 'AUTH_ID_TOKEN_INVALID'
     });
-    return errorResponse(
-      res,
-      401,
-      'Invalid or expired ID token.',
-      'AUTH_ID_TOKEN_INVALID'
-    );
+    return errorResponse(res, 401, 'Invalid or expired ID token.', 'AUTH_ID_TOKEN_INVALID');
   }
 });
 
@@ -494,10 +563,7 @@ function isRuleEnabled(rule) {
 
 async function getBadgeRules() {
   const now = Date.now();
-  if (
-    cachedBadgeRules &&
-    now - cachedBadgeRulesAt < BADGE_RULES_CACHE_TTL_MS
-  ) {
+  if (cachedBadgeRules && now - cachedBadgeRulesAt < BADGE_RULES_CACHE_TTL_MS) {
     return cachedBadgeRules;
   }
 
@@ -521,12 +587,13 @@ async function getBadgeRules() {
   }
 }
 
-
 async function recordAbuseSignal(signal, req) {
   const day = utcDayKey(nowDate());
   const network = sha256(resolveClientIp(req));
   const budgetRef = db.collection(SECURITY_BUDGETS).doc(sha256(`abuse|${network}|${day}`));
-  const signalRef = db.collection(ABUSE_SIGNALS).doc(sha256(`${network}|${day}|${signal.listingId}|${signal.reason}`));
+  const signalRef = db
+    .collection(ABUSE_SIGNALS)
+    .doc(sha256(`${network}|${day}|${signal.listingId}|${signal.reason}`));
   try {
     return await db.runTransaction(async (tx) => {
       const budget = await tx.get(budgetRef);
@@ -535,7 +602,11 @@ async function recordAbuseSignal(signal, req) {
       const count = Number(budget.data()?.count || 0);
       if (count >= 20) return false;
       tx.set(budgetRef, { count: count + 1, expiresAt: endOfDay() });
-      tx.set(signalRef, { ...signal, createdAt: nowDate(), expiresAt: new Date(Date.now() + 30 * 86400000) });
+      tx.set(signalRef, {
+        ...signal,
+        createdAt: nowDate(),
+        expiresAt: new Date(Date.now() + 30 * 86400000)
+      });
       return true;
     });
   } catch (error) {
@@ -598,10 +669,7 @@ async function computeEnterpriseReservationMetrics(enterpriseKey) {
   let completedReservations = 0;
   let cancelledReservations = 0;
   for (const chunk of chunks) {
-    const reservationSnap = await db
-      .collection(RESERVATIONS)
-      .where('listingId', 'in', chunk)
-      .get();
+    const reservationSnap = await db.collection(RESERVATIONS).where('listingId', 'in', chunk).get();
     for (const doc of reservationSnap.docs) {
       const status = String(doc.data()?.status || 'reserved');
       totalReservations += 1;
@@ -614,10 +682,8 @@ async function computeEnterpriseReservationMetrics(enterpriseKey) {
     }
   }
 
-  const completedRate =
-    totalReservations > 0 ? completedReservations / totalReservations : 0;
-  const cancelledRate =
-    totalReservations > 0 ? cancelledReservations / totalReservations : 0;
+  const completedRate = totalReservations > 0 ? completedReservations / totalReservations : 0;
+  const cancelledRate = totalReservations > 0 ? cancelledReservations / totalReservations : 0;
 
   return {
     totalReservations,
@@ -648,42 +714,25 @@ async function resolveEnterpriseBadges({ listingData, enterpriseVerified }) {
   }
 
   if (isRuleEnabled(rules.flexible_pickup)) {
-    const minMinutes = asNumber(
-      rules.flexible_pickup.minPickupWindowMinutes,
-      120
-    );
-    const windowMs =
-      toMillis(listingData.pickupEndAt) - toMillis(listingData.pickupStartAt);
+    const minMinutes = asNumber(rules.flexible_pickup.minPickupWindowMinutes, 120);
+    const windowMs = toMillis(listingData.pickupEndAt) - toMillis(listingData.pickupStartAt);
     if (windowMs >= minMinutes * 60 * 1000) {
       badges.push('flexible_pickup');
     }
   }
 
   if (isRuleEnabled(rules.stable_shelf_life)) {
-    const minMinutes = asNumber(
-      rules.stable_shelf_life.minExpiryAfterPickupStartMinutes,
-      120
-    );
-    const shelfMs =
-      toMillis(listingData.expiresAt) - toMillis(listingData.pickupStartAt);
+    const minMinutes = asNumber(rules.stable_shelf_life.minExpiryAfterPickupStartMinutes, 120);
+    const shelfMs = toMillis(listingData.expiresAt) - toMillis(listingData.pickupStartAt);
     if (shelfMs >= minMinutes * 60 * 1000) {
       badges.push('stable_shelf_life');
     }
   }
 
   if (isRuleEnabled(rules.quality_trusted)) {
-    const minCompletedRate = asNumber(
-      rules.quality_trusted.minCompletedRate,
-      0.8
-    );
-    const maxCancelledRate = asNumber(
-      rules.quality_trusted.maxCancelledRate,
-      0.2
-    );
-    const minReservations = asNumber(
-      rules.quality_trusted.minReservations,
-      5
-    );
+    const minCompletedRate = asNumber(rules.quality_trusted.minCompletedRate, 0.8);
+    const maxCancelledRate = asNumber(rules.quality_trusted.maxCancelledRate, 0.2);
+    const minReservations = asNumber(rules.quality_trusted.minReservations, 5);
     const metrics = await computeEnterpriseReservationMetrics(
       String(listingData.enterpriseKey || '')
     );
@@ -697,21 +746,6 @@ async function resolveEnterpriseBadges({ listingData, enterpriseVerified }) {
   }
 
   return badges;
-}
-
-function resolveListingStatus({ currentStatus, expiresAt, quantityRemaining }) {
-  if (currentStatus === 'completed') {
-    return 'completed';
-  }
-  const now = nowDate();
-  const expires = expiresAt?.toDate ? expiresAt.toDate() : new Date(expiresAt);
-  if (!Number.isNaN(expires.getTime()) && expires <= now) {
-    return 'expired';
-  }
-  if (Number(quantityRemaining || 0) <= 0) {
-    return 'reserved';
-  }
-  return 'active';
 }
 
 function parseDateField(input, fieldName, errors) {
@@ -789,17 +823,15 @@ function validateAndBuildUpdate(body) {
   }
   if (Object.hasOwn(body, 'templateId')) {
     payload.templateId =
-      typeof body.templateId === 'string' && body.templateId.trim()
-        ? body.templateId.trim()
-        : null;
+      typeof body.templateId === 'string' && body.templateId.trim() ? body.templateId.trim() : null;
   }
   if (typeof body.visibility === 'string' && body.visibility.trim()) {
     payload.visibility = body.visibility.trim();
   }
 
   if (Object.hasOwn(body, 'quantityTotal')) {
-    const q = Number(body.quantityTotal);
-    if (!Number.isInteger(q) || q <= 0) {
+    const q = body.quantityTotal;
+    if (!positiveQuantity(q)) {
       errors.push('quantityTotal must be a positive integer.');
     } else {
       payload.quantityTotal = q;
@@ -882,10 +914,7 @@ function parseBearerToken(req) {
 
 function resolveRecipientDailyLimit(authMode) {
   if (authMode === 'legacy') {
-    return Math.min(
-      RECIPIENT_DAILY_RESERVATION_LIMIT,
-      LEGACY_RECIPIENT_DAILY_RESERVATION_LIMIT
-    );
+    return Math.min(RECIPIENT_DAILY_RESERVATION_LIMIT, LEGACY_RECIPIENT_DAILY_RESERVATION_LIMIT);
   }
   return RECIPIENT_DAILY_RESERVATION_LIMIT;
 }
@@ -921,12 +950,15 @@ async function verifyTokenAndFetchListing(listingId, token, req) {
 
   const incomingHash = sha256(token);
   if (!safeEqual(incomingHash, storedHash)) {
-    await recordAbuseSignal({
-      listingId,
-      claimerUid: 'enterprise_token',
-      reason: 'enterprise_token_mismatch',
-      createdAt: nowDate()
-    }, req);
+    await recordAbuseSignal(
+      {
+        listingId,
+        claimerUid: 'enterprise_token',
+        reason: 'enterprise_token_mismatch',
+        createdAt: nowDate()
+      },
+      req
+    );
     logEvent('warn', 'abuse.signal.created', {
       listingId,
       reasonCode: 'ABUSE_ENTERPRISE_TOKEN_MISMATCH'
@@ -947,17 +979,12 @@ app.post('/recipient/listings/:listingId/reserve', async (req, res) => {
   try {
     const listingId = req.params.listingId;
     const claimerUid = String(req.recipientUid || '').trim();
-    const qty = Number(req.body?.qty || 0);
+    const qty = req.body?.qty;
     const disclaimerAccepted = req.body?.disclaimerAccepted === true;
     const idempotencyKey = String(req.body?.idempotencyKey || '').trim();
 
-    if (!Number.isInteger(qty) || qty <= 0) {
-      return errorResponse(
-        res,
-        400,
-        'qty must be a positive integer.',
-        'VALIDATION_QTY_INVALID'
-      );
+    if (!positiveQuantity(qty)) {
+      return errorResponse(res, 400, 'qty must be a positive integer.', 'VALIDATION_QTY_INVALID');
     }
     if (!disclaimerAccepted) {
       return errorResponse(
@@ -1010,9 +1037,7 @@ app.post('/recipient/listings/:listingId/reserve', async (req, res) => {
           .where('createdAt', '<', to)
       );
       if (recipientDailySnap.size >= recipientDailyLimit) {
-        throw new Error(
-          `Recipient daily reservation limit reached (${recipientDailyLimit}).`
-        );
+        throw new Error(`Recipient daily reservation limit reached (${recipientDailyLimit}).`);
       }
 
       const listingRef = db.collection(LISTINGS).doc(listingId);
@@ -1022,21 +1047,22 @@ app.post('/recipient/listings/:listingId/reserve', async (req, res) => {
       }
 
       const listing = listingSnap.data() || {};
-      const expiresAt = listing.expiresAt?.toDate
-        ? listing.expiresAt.toDate()
-        : new Date(listing.expiresAt);
-      const quantityRemaining = Number(listing.quantityRemaining || 0);
-      const status = String(listing.status || 'active');
-
-      const isExpired = Number.isNaN(expiresAt.getTime()) ? false : expiresAt <= now;
-      const unavailable = isExpired || quantityRemaining < qty || status !== 'active';
+      const nextRemaining = allocate(listing, qty);
+      const status = resolveListingStatus(
+        {
+          currentStatus: listing.status,
+          expiresAt: listing.expiresAt,
+          quantityRemaining: listing.quantityRemaining
+        },
+        now
+      );
+      const unavailable = nextRemaining === null || status !== 'active';
       if (unavailable) {
         throw Object.assign(new Error('This listing is no longer available.'), {
           abuseSignal: { listingId, claimerUid, reason: 'reserve_failed_unavailable' }
         });
       }
 
-      const nextRemaining = quantityRemaining - qty;
       tx.update(listingRef, {
         quantityRemaining: nextRemaining,
         status: nextRemaining === 0 ? 'reserved' : 'active',
@@ -1130,18 +1156,24 @@ app.post('/recipient/listings/:listingId/reserve', async (req, res) => {
         ? 429
         : 400
       : 500;
-    const reasonCode = message === 'Idempotency key conflict.'
-      ? 'IDEMPOTENCY_KEY_CONFLICT'
-      : message.startsWith('Recipient daily reservation limit reached')
-      ? 'RECIPIENT_DAILY_LIMIT_REACHED'
-      : status == 400
-      ? 'RESERVE_FAILED_BUSINESS_RULE'
-      : 'RESERVE_FAILED_INTERNAL';
+    const reasonCode =
+      message === 'Idempotency key conflict.'
+        ? 'IDEMPOTENCY_KEY_CONFLICT'
+        : message.startsWith('Recipient daily reservation limit reached')
+          ? 'RECIPIENT_DAILY_LIMIT_REACHED'
+          : status == 400
+            ? 'RESERVE_FAILED_BUSINESS_RULE'
+            : 'RESERVE_FAILED_INTERNAL';
     logServerError('recipient.reserve.failed', req, error, {
       reasonCode,
       recipientAuthMode
     });
-    return errorResponse(res, status, status === 500 ? 'Internal server error.' : message, reasonCode);
+    return errorResponse(
+      res,
+      status,
+      status === 500 ? 'Internal server error.' : message,
+      reasonCode
+    );
   }
 });
 
@@ -1150,34 +1182,39 @@ app.post('/recipient/listings/:listingId/report-abuse', async (req, res) => {
     const listingId = req.params.listingId;
     const claimerUid = String(req.recipientUid || '').trim();
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
-    const reservationId = typeof req.body?.reservationId === 'string'
-      ? req.body.reservationId.trim() : '';
+    const reservationId =
+      typeof req.body?.reservationId === 'string' ? req.body.reservationId.trim() : '';
 
     if (!reason) {
+      return errorResponse(res, 400, 'reason is required.', 'VALIDATION_ABUSE_REASON_REQUIRED');
+    }
+    if (
+      typeof req.body?.reason !== 'string' ||
+      reason.length > 240 ||
+      (req.body?.reservationId != null &&
+        (typeof req.body.reservationId !== 'string' || reservationId.length > 128))
+    ) {
       return errorResponse(
         res,
         400,
-        'reason is required.',
-        'VALIDATION_ABUSE_REASON_REQUIRED'
-      );
-    }
-    if (typeof req.body?.reason !== 'string' || reason.length > 240 ||
-        (req.body?.reservationId != null &&
-          (typeof req.body.reservationId !== 'string' || reservationId.length > 128))) {
-      return errorResponse(
-        res, 400, 'Invalid abuse report fields.', 'VALIDATION_ABUSE_REPORT_INVALID'
+        'Invalid abuse report fields.',
+        'VALIDATION_ABUSE_REPORT_INVALID'
       );
     }
 
-    const recorded = await recordAbuseSignal({
-      listingId,
-      claimerUid,
-      reservationId: reservationId || null,
-      reason,
-      source: 'recipient_report',
-      createdAt: nowDate()
-    }, req);
-    if (!recorded) return errorResponse(res, 429, 'Report limit reached.', 'ABUSE_REPORT_LIMIT_REACHED');
+    const recorded = await recordAbuseSignal(
+      {
+        listingId,
+        claimerUid,
+        reservationId: reservationId || null,
+        reason,
+        source: 'recipient_report',
+        createdAt: nowDate()
+      },
+      req
+    );
+    if (!recorded)
+      return errorResponse(res, 429, 'Report limit reached.', 'ABUSE_REPORT_LIMIT_REACHED');
     logEvent('warn', 'recipient.abuse.reported', {
       requestId: req.requestId,
       listingId,
@@ -1194,12 +1231,7 @@ app.post('/recipient/listings/:listingId/report-abuse', async (req, res) => {
     logServerError('recipient.abuse.report.failed', req, error, {
       reasonCode: 'REPORT_ABUSE_FAILED_INTERNAL'
     });
-    return errorResponse(
-      res,
-      500,
-      'Internal server error.',
-      'REPORT_ABUSE_FAILED_INTERNAL'
-    );
+    return errorResponse(res, 500, 'Internal server error.', 'REPORT_ABUSE_FAILED_INTERNAL');
   }
 });
 
@@ -1207,10 +1239,7 @@ app.post('/recipient/reservations/list', async (req, res) => {
   try {
     const claimerUid = String(req.recipientUid || '').trim();
 
-    const snap = await db
-      .collection(RESERVATIONS)
-      .where('claimerUid', '==', claimerUid)
-      .get();
+    const snap = await db.collection(RESERVATIONS).where('claimerUid', '==', claimerUid).get();
 
     const reservations = snap.docs
       .map((doc) => {
@@ -1221,7 +1250,7 @@ app.post('/recipient/reservations/list', async (req, res) => {
           claimerUid: data.claimerUid || claimerUid,
           qty: Number(data.qty || 0),
           pickupCode: data.pickupCode || '',
-          status: data.status || 'reserved',
+          status: resolveReservationStatus(data.status, data.expiresAt),
           createdAt: toIso(data.createdAt),
           expiresAt: toIso(data.expiresAt),
           _createdAtMs: toMillis(data.createdAt)
@@ -1265,7 +1294,7 @@ app.post('/recipient/reservations/:reservationId/cancel', async (req, res) => {
       if (String(reservation.claimerUid || '') !== claimerUid) {
         throw new Error('Reservation does not belong to this user.');
       }
-      const status = String(reservation.status || 'reserved');
+      const status = resolveReservationStatus(reservation.status, reservation.expiresAt, nowDate());
       if (status === 'cancelled') {
         return {
           idempotent: true,
@@ -1284,15 +1313,17 @@ app.post('/recipient/reservations/:reservationId/cancel', async (req, res) => {
         throw new Error('Listing not found.');
       }
       const listing = listingSnap.data() || {};
-      const qty = Number(reservation.qty || 0);
-      const currentRemaining = Number(listing.quantityRemaining || 0);
-      const quantityTotal = Number(listing.quantityTotal || 0);
-      const nextRemaining = Math.max(0, Math.min(quantityTotal, currentRemaining + qty));
-      const nextStatus = resolveListingStatus({
-        currentStatus: String(listing.status || 'active'),
-        expiresAt: listing.expiresAt,
-        quantityRemaining: nextRemaining
-      });
+      const qty = reservation.qty;
+      const nextRemaining = release(listing, qty);
+      if (nextRemaining === null) throw new Error('Invalid stored inventory.');
+      const nextStatus = resolveListingStatus(
+        {
+          currentStatus: listing.status,
+          expiresAt: listing.expiresAt,
+          quantityRemaining: nextRemaining
+        },
+        nowDate()
+      );
 
       tx.update(reservationRef, { status: 'cancelled' });
       tx.update(listingRef, {
@@ -1322,13 +1353,19 @@ app.post('/recipient/reservations/:reservationId/cancel', async (req, res) => {
     ].includes(message)
       ? 400
       : 500;
-    const reasonCode = status === 400
-      ? 'CANCEL_RESERVATION_FAILED_BUSINESS_RULE'
-      : 'CANCEL_RESERVATION_FAILED_INTERNAL';
+    const reasonCode =
+      status === 400
+        ? 'CANCEL_RESERVATION_FAILED_BUSINESS_RULE'
+        : 'CANCEL_RESERVATION_FAILED_INTERNAL';
     logServerError('recipient.reservation.cancel.failed', req, error, {
       reasonCode
     });
-    return errorResponse(res, status, status === 500 ? 'Internal server error.' : message, reasonCode);
+    return errorResponse(
+      res,
+      status,
+      status === 500 ? 'Internal server error.' : message,
+      reasonCode
+    );
   }
 });
 
@@ -1349,8 +1386,11 @@ app.post('/enterprise/listings/create', async (req, res) => {
     const now = nowDate();
     const bearer = parseBearerToken(req);
     if (bearer) {
-      try { req.enterpriseUid = (await admin.auth().verifyIdToken(bearer)).uid; }
-      catch (_) { return errorResponse(res, 401, 'Invalid ID token.', 'AUTH_ID_TOKEN_INVALID'); }
+      try {
+        req.enterpriseUid = (await admin.auth().verifyIdToken(bearer)).uid;
+      } catch (_) {
+        return errorResponse(res, 401, 'Invalid ID token.', 'AUTH_ID_TOKEN_INVALID');
+      }
     }
     const enterpriseKey = deriveEnterpriseKey(req);
     const ownerUid = req.enterpriseUid || null;
@@ -1366,8 +1406,12 @@ app.post('/enterprise/listings/create', async (req, res) => {
 
     const listingRef = db.collection(LISTINGS).doc();
     const privateRef = db.collection(LISTING_PRIVATE).doc(listingRef.id);
-    const budgetRef = db.collection(SECURITY_BUDGETS).doc(sha256('posting|' + resolveClientIp(req) + '|' + utcDayKey(now)));
-    const principalBudgetRef = db.collection(SECURITY_BUDGETS).doc(sha256('posting|' + enterpriseKey + '|' + utcDayKey(now)));
+    const budgetRef = db
+      .collection(SECURITY_BUDGETS)
+      .doc(sha256('posting|' + resolveClientIp(req) + '|' + utcDayKey(now)));
+    const principalBudgetRef = db
+      .collection(SECURITY_BUDGETS)
+      .doc(sha256('posting|' + enterpriseKey + '|' + utcDayKey(now)));
     const listingData = {
       venueId: payload.venueId,
       pickupPointText: payload.pickupPointText,
@@ -1395,8 +1439,12 @@ app.post('/enterprise/listings/create', async (req, res) => {
       const principalBudget = await tx.get(principalBudgetRef);
       const networkCount = Number(networkBudget.data()?.count || 0);
       const principalCount = Number(principalBudget.data()?.count || 0);
-      if (networkCount >= UNVERIFIED_DAILY_LIMIT * 10 || (!enterpriseVerified &&
-          (networkCount >= UNVERIFIED_DAILY_LIMIT || principalCount >= UNVERIFIED_DAILY_LIMIT))) return false;
+      if (
+        networkCount >= UNVERIFIED_DAILY_LIMIT * 10 ||
+        (!enterpriseVerified &&
+          (networkCount >= UNVERIFIED_DAILY_LIMIT || principalCount >= UNVERIFIED_DAILY_LIMIT))
+      )
+        return false;
       tx.set(budgetRef, { count: networkCount + 1, expiresAt: endOfDay(now) });
       // Anonymous principals use a network hash but a separate budget namespace.
       tx.set(principalBudgetRef, { count: principalCount + 1, expiresAt: endOfDay(now) });
@@ -1404,8 +1452,13 @@ app.post('/enterprise/listings/create', async (req, res) => {
       tx.set(privateRef, { enterpriseKey, ownerUid, editTokenHash: sha256(token), createdAt: now });
       return true;
     });
-    if (!admitted) return errorResponse(res, 429, 'Daily posting limit reached.', 'UNVERIFIED_DAILY_LIMIT_REACHED');
-
+    if (!admitted)
+      return errorResponse(
+        res,
+        429,
+        'Daily posting limit reached.',
+        'UNVERIFIED_DAILY_LIMIT_REACHED'
+      );
 
     try {
       await trackKpiEvent({
@@ -1427,12 +1480,7 @@ app.post('/enterprise/listings/create', async (req, res) => {
     logServerError('enterprise.listing.create.failed', req, error, {
       reasonCode: 'CREATE_LISTING_FAILED_INTERNAL'
     });
-    return errorResponse(
-      res,
-      500,
-      'Internal server error.',
-      'CREATE_LISTING_FAILED_INTERNAL'
-    );
+    return errorResponse(res, 500, 'Internal server error.', 'CREATE_LISTING_FAILED_INTERNAL');
   }
 });
 
@@ -1442,24 +1490,14 @@ app.post('/enterprise/listings/:listingId/validate-token', async (req, res) => {
     const token = req.body?.token;
     const verified = await verifyTokenAndFetchListing(listingId, token, req);
     if (verified.error) {
-      return errorResponse(
-        res,
-        verified.code,
-        verified.error,
-        'VALIDATE_TOKEN_FAILED'
-      );
+      return errorResponse(res, verified.code, verified.error, 'VALIDATE_TOKEN_FAILED');
     }
     return res.json({ ok: true, code: 'VALIDATE_TOKEN_SUCCESS', listingId });
   } catch (error) {
     logServerError('enterprise.token.validate.failed', req, error, {
       reasonCode: 'VALIDATE_TOKEN_FAILED_INTERNAL'
     });
-    return errorResponse(
-      res,
-      500,
-      'Internal server error.',
-      'VALIDATE_TOKEN_FAILED_INTERNAL'
-    );
+    return errorResponse(res, 500, 'Internal server error.', 'VALIDATE_TOKEN_FAILED_INTERNAL');
   }
 });
 
@@ -1469,18 +1507,10 @@ app.post('/enterprise/listings/:listingId/reservations', async (req, res) => {
     const token = req.body?.token;
     const verified = await verifyTokenAndFetchListing(listingId, token, req);
     if (verified.error) {
-      return errorResponse(
-        res,
-        verified.code,
-        verified.error,
-        'LIST_RESERVATIONS_FORBIDDEN'
-      );
+      return errorResponse(res, verified.code, verified.error, 'LIST_RESERVATIONS_FORBIDDEN');
     }
 
-    const snap = await db
-      .collection(RESERVATIONS)
-      .where('listingId', '==', listingId)
-      .get();
+    const snap = await db.collection(RESERVATIONS).where('listingId', '==', listingId).get();
 
     const reservations = snap.docs
       .map((doc) => {
@@ -1491,7 +1521,7 @@ app.post('/enterprise/listings/:listingId/reservations', async (req, res) => {
           claimerUid: data.claimerUid || '',
           qty: Number(data.qty || 0),
           pickupCode: data.pickupCode || '',
-          status: data.status || 'reserved',
+          status: resolveReservationStatus(data.status, data.expiresAt),
           createdAt: toIso(data.createdAt),
           expiresAt: toIso(data.expiresAt),
           _createdAtMs: toMillis(data.createdAt)
@@ -1505,12 +1535,7 @@ app.post('/enterprise/listings/:listingId/reservations', async (req, res) => {
     logServerError('enterprise.reservation.list.failed', req, error, {
       reasonCode: 'LIST_RESERVATIONS_FAILED_INTERNAL'
     });
-    return errorResponse(
-      res,
-      500,
-      'Internal server error.',
-      'LIST_RESERVATIONS_FAILED_INTERNAL'
-    );
+    return errorResponse(res, 500, 'Internal server error.', 'LIST_RESERVATIONS_FAILED_INTERNAL');
   }
 });
 
@@ -1547,41 +1572,90 @@ app.post('/enterprise/listings/:listingId/update', async (req, res) => {
       const listingSnap = await tx.get(verified.ref);
       const privateSnap = await tx.get(verified.privateRef);
       if (!listingSnap.exists || !safeEqual(privateSnap.data()?.editTokenHash, sha256(token))) {
-        return { status: 403, error: 'Invalid or revoked edit token.', code: 'UPDATE_LISTING_FORBIDDEN' };
+        return {
+          status: 403,
+          error: 'Invalid or revoked edit token.',
+          code: 'UPDATE_LISTING_FORBIDDEN'
+        };
       }
       const existing = listingSnap.data();
       const metadata = privateSnap.data();
       const merged = { ...existing, ...payload };
       const timelineErrors = [];
       validateListingTimeline(merged, timelineErrors);
-      if (timelineErrors.length) return { status: 400, error: 'Validation failed.', code: 'VALIDATION_UPDATE_LISTING_FAILED', details: timelineErrors };
+      if (timelineErrors.length)
+        return {
+          status: 400,
+          error: 'Validation failed.',
+          code: 'VALIDATION_UPDATE_LISTING_FAILED',
+          details: timelineErrors
+        };
       const enterpriseVerified = await isEnterpriseVerified(merged, metadata.ownerUid);
       const enterpriseBadges = await resolveEnterpriseBadges({
-        listingData: { ...merged, enterpriseKey: metadata.enterpriseKey }, enterpriseVerified
+        listingData: { ...merged, enterpriseKey: metadata.enterpriseKey },
+        enterpriseVerified
       });
-      const updateDoc = { ...payload, enterpriseVerified, enterpriseBadges, updatedAt: nowDate() };
-      if (Object.hasOwn(payload, 'quantityTotal')) {
-        const allocated = Number(existing.quantityTotal) - Number(existing.quantityRemaining);
-        if (payload.quantityTotal < allocated) return { status: 400, error: 'Quantity cannot be lower than allocated stock.', code: 'VALIDATION_UPDATE_LISTING_FAILED' };
-        updateDoc.quantityRemaining = payload.quantityTotal - allocated;
-        updateDoc.status = resolveListingStatus({ currentStatus: existing.status,
-          expiresAt: merged.expiresAt, quantityRemaining: updateDoc.quantityRemaining });
+      const now = nowDate();
+      if (!validInventory(existing)) throw new Error('Invalid stored inventory.');
+      const allocated = existing.quantityTotal - existing.quantityRemaining;
+      const deadlineChanged =
+        Object.hasOwn(payload, 'expiresAt') &&
+        expiryMillis(existing.expiresAt) !== expiryMillis(payload.expiresAt);
+      if (deadlineChanged && allocated > 0) {
+        return {
+          status: 400,
+          error: 'Expiry cannot change after stock is allocated.',
+          code: 'VALIDATION_UPDATE_LISTING_FAILED'
+        };
       }
+      const updateDoc = { ...payload, enterpriseVerified, enterpriseBadges, updatedAt: now };
+      let remaining = existing.quantityRemaining;
+      let hasUnfulfilled;
+      if (Object.hasOwn(payload, 'quantityTotal')) {
+        remaining = resize(existing, payload.quantityTotal);
+        if (remaining === null)
+          return {
+            status: 400,
+            error: 'Quantity cannot be lower than allocated stock.',
+            code: 'VALIDATION_UPDATE_LISTING_FAILED'
+          };
+        updateDoc.quantityRemaining = remaining;
+        if (remaining === 0) {
+          const pending = await tx.get(
+            db
+              .collection(RESERVATIONS)
+              .where('listingId', '==', listingId)
+              .where('status', 'in', ['reserved', 'expired'])
+              .limit(1)
+          );
+          hasUnfulfilled = pending.size > 0;
+        }
+      }
+      updateDoc.status = resolveListingStatus(
+        {
+          currentStatus: deadlineChanged && allocated === 0 ? 'active' : existing.status,
+          expiresAt: merged.expiresAt,
+          quantityRemaining: remaining,
+          hasUnfulfilled
+        },
+        now
+      );
       tx.update(verified.ref, updateDoc);
       return { fields: Object.keys(updateDoc) };
     });
-    if (result.error) return errorResponse(res, result.status, result.error, result.code, result.details);
-    return res.json({ ok: true, code: 'UPDATE_LISTING_SUCCESS', listingId, updatedFields: result.fields });
+    if (result.error)
+      return errorResponse(res, result.status, result.error, result.code, result.details);
+    return res.json({
+      ok: true,
+      code: 'UPDATE_LISTING_SUCCESS',
+      listingId,
+      updatedFields: result.fields
+    });
   } catch (error) {
     logServerError('enterprise.listing.update.failed', req, error, {
       reasonCode: 'UPDATE_LISTING_FAILED_INTERNAL'
     });
-    return errorResponse(
-      res,
-      500,
-      'Internal server error.',
-      'UPDATE_LISTING_FAILED_INTERNAL'
-    );
+    return errorResponse(res, 500, 'Internal server error.', 'UPDATE_LISTING_FAILED_INTERNAL');
   }
 });
 
@@ -1602,19 +1676,15 @@ app.post('/enterprise/listings/:listingId/rotate-token', async (req, res) => {
       tx.update(verified.privateRef, { editTokenHash: sha256(newToken), updatedAt: nowDate() });
       return true;
     });
-    if (!rotated) return errorResponse(res, 403, 'Invalid or revoked edit token.', 'ROTATE_TOKEN_FORBIDDEN');
+    if (!rotated)
+      return errorResponse(res, 403, 'Invalid or revoked edit token.', 'ROTATE_TOKEN_FORBIDDEN');
 
     return res.json({ ok: true, code: 'ROTATE_TOKEN_SUCCESS', listingId, token: newToken });
   } catch (error) {
     logServerError('enterprise.token.rotate.failed', req, error, {
       reasonCode: 'ROTATE_TOKEN_FAILED_INTERNAL'
     });
-    return errorResponse(
-      res,
-      500,
-      'Internal server error.',
-      'ROTATE_TOKEN_FAILED_INTERNAL'
-    );
+    return errorResponse(res, 500, 'Internal server error.', 'ROTATE_TOKEN_FAILED_INTERNAL');
   }
 });
 
@@ -1634,19 +1704,15 @@ app.post('/enterprise/listings/:listingId/revoke-token', async (req, res) => {
       tx.update(verified.privateRef, { editTokenHash: '', updatedAt: nowDate() });
       return true;
     });
-    if (!revoked) return errorResponse(res, 403, 'Invalid or revoked edit token.', 'REVOKE_TOKEN_FORBIDDEN');
+    if (!revoked)
+      return errorResponse(res, 403, 'Invalid or revoked edit token.', 'REVOKE_TOKEN_FORBIDDEN');
 
     return res.json({ ok: true, code: 'REVOKE_TOKEN_SUCCESS', listingId, revoked: true });
   } catch (error) {
     logServerError('enterprise.token.revoke.failed', req, error, {
       reasonCode: 'REVOKE_TOKEN_FAILED_INTERNAL'
     });
-    return errorResponse(
-      res,
-      500,
-      'Internal server error.',
-      'REVOKE_TOKEN_FAILED_INTERNAL'
-    );
+    return errorResponse(res, 500, 'Internal server error.', 'REVOKE_TOKEN_FAILED_INTERNAL');
   }
 });
 
@@ -1693,20 +1759,44 @@ app.post('/enterprise/listings/:listingId/confirm-pickup', async (req, res) => {
       if (reservationData.listingId !== listingId) {
         throw new Error('Reservation does not match listing.');
       }
-      if (reservationData.status !== 'reserved') {
+      const now = nowDate();
+      if (
+        resolveReservationStatus(reservationData.status, reservationData.expiresAt, now) !==
+        'reserved'
+      ) {
         throw new Error('Reservation is not active.');
       }
       if (String(reservationData.pickupCode || '') !== String(pickupCode || '')) {
-        throw Object.assign(new Error('Pickup code does not match.'), { abuseSignal: { listingId, reason: 'pickup_code_mismatch' } });
-      }
-
-      tx.update(reservationRef, { status: 'completed' });
-      if (Number(listingData.quantityRemaining || 0) === 0) {
-        tx.update(listingRef, {
-          status: 'completed',
-          updatedAt: nowDate()
+        throw Object.assign(new Error('Pickup code does not match.'), {
+          abuseSignal: { listingId, reason: 'pickup_code_mismatch' }
         });
       }
+
+      if (!validInventory(listingData) || !positiveQuantity(reservationData.qty)) {
+        throw new Error('Invalid stored inventory.');
+      }
+      let hasUnfulfilled;
+      if (listingData.quantityRemaining === 0) {
+        const pending = await tx.get(
+          db
+            .collection(RESERVATIONS)
+            .where('listingId', '==', listingId)
+            .where('status', 'in', ['reserved', 'expired'])
+            .limit(2)
+        );
+        hasUnfulfilled = pending.docs.some((doc) => doc.id !== reservationId);
+      }
+      const nextStatus = resolveListingStatus(
+        {
+          currentStatus: listingData.status,
+          expiresAt: listingData.expiresAt,
+          quantityRemaining: listingData.quantityRemaining,
+          hasUnfulfilled
+        },
+        now
+      );
+      tx.update(reservationRef, { status: 'completed' });
+      tx.update(listingRef, { status: nextStatus, updatedAt: now });
 
       return {
         venueId: listingData.venueId || null,
@@ -1741,21 +1831,22 @@ app.post('/enterprise/listings/:listingId/confirm-pickup', async (req, res) => {
   } catch (error) {
     if (error.abuseSignal) await recordAbuseSignal(error.abuseSignal, req);
     const message = error?.message || 'Internal server error.';
-    const status = message === 'Invalid or revoked edit token.' ? 403 : [
-      'Listing not found.',
-      'Reservation not found.',
-      'Reservation does not match listing.',
-      'Reservation is not active.',
-      'Pickup code does not match.'
-    ].includes(message)
-      ? 400
-      : 500;
+    const status =
+      message === 'Invalid or revoked edit token.'
+        ? 403
+        : [
+              'Listing not found.',
+              'Reservation not found.',
+              'Reservation does not match listing.',
+              'Reservation is not active.',
+              'Pickup code does not match.'
+            ].includes(message)
+          ? 400
+          : 500;
     logServerError('enterprise.pickup.confirm.failed', req, error, {
       statusHint: status,
       reasonCode:
-        status == 400
-          ? 'CONFIRM_PICKUP_FAILED_BUSINESS_RULE'
-          : 'CONFIRM_PICKUP_FAILED_INTERNAL'
+        status == 400 ? 'CONFIRM_PICKUP_FAILED_BUSINESS_RULE' : 'CONFIRM_PICKUP_FAILED_INTERNAL'
     });
     return errorResponse(
       res,
@@ -1769,17 +1860,25 @@ app.post('/enterprise/listings/:listingId/confirm-pickup', async (req, res) => {
 // Enabled observation must not delegate to Express's raw parser/stack output.
 // With the feature off, preserve the application's existing error response behavior.
 app.use((error, req, res, next) => {
-  if (!requestIntelligenceConfig.enableRequestIntelligence &&
-      !requestIntelligenceConfig.enableFrontendTelemetry &&
-      !requestIntelligenceConfig.enableGeoEnrichment &&
-      !requestIntelligenceConfig.enableTrafficAggregation &&
-      !requestIntelligenceConfig.enableTrafficAdmin) return next(error);
+  if (
+    !requestIntelligenceConfig.enableRequestIntelligence &&
+    !requestIntelligenceConfig.enableFrontendTelemetry &&
+    !requestIntelligenceConfig.enableGeoEnrichment &&
+    !requestIntelligenceConfig.enableTrafficAggregation &&
+    !requestIntelligenceConfig.enableTrafficAdmin
+  )
+    return next(error);
   if (res.headersSent) return next(error);
-  const status = Number.isInteger(error.status) && error.status >= 400 && error.status < 500
-    ? error.status : 500;
-  return errorResponse(res, status,
+  const status =
+    Number.isInteger(error.status) && error.status >= 400 && error.status < 500
+      ? error.status
+      : 500;
+  return errorResponse(
+    res,
+    status,
     status === 500 ? 'Internal server error.' : 'Invalid request body.',
-    status === 500 ? 'REQUEST_FAILED_INTERNAL' : 'REQUEST_BODY_INVALID');
+    status === 500 ? 'REQUEST_FAILED_INTERNAL' : 'REQUEST_BODY_INVALID'
+  );
 });
 
 async function startServer(port = Number(process.env.PORT || 8080)) {
@@ -1789,35 +1888,45 @@ async function startServer(port = Number(process.env.PORT || 8080)) {
   const server = app.listen(port, () => {
     console.log(`boxmatch server listening on ${port}`);
   });
-  try { trafficAnalytics.start(); } catch (_) { /* optional analytics startup */ }
-  server.once?.('close', () => { void trafficAnalytics.shutdown(2000); });
+  try {
+    trafficAnalytics.start();
+  } catch (_) {
+    /* optional analytics startup */
+  }
+  server.once?.('close', () => {
+    void trafficAnalytics.shutdown(2000);
+  });
   return server;
 }
 
 if (require.main === module) {
-  startServer().then((server) => {
-    let stopping = false;
-    const stop = () => {
-      if (stopping) return;
-      stopping = true;
-      const drained = new Promise((resolve) => server.close(resolve));
-      let deadline;
-      void Promise.race([
-        Promise.allSettled([drained, trafficAnalytics.shutdown(2000)]),
-        new Promise((resolve) => { deadline = setTimeout(resolve, 2000); })
-      ]).finally(() => {
-        clearTimeout(deadline);
-        requestIntelligence.close?.();
-        server.closeAllConnections?.();
-        process.exit(0);
-      });
-    };
-    process.once('SIGTERM', stop);
-    process.once('SIGINT', stop);
-  }).catch(() => {
-    logEvent('error', 'server.start.failed');
-    process.exitCode = 1;
-  });
+  startServer()
+    .then((server) => {
+      let stopping = false;
+      const stop = () => {
+        if (stopping) return;
+        stopping = true;
+        const drained = new Promise((resolve) => server.close(resolve));
+        let deadline;
+        void Promise.race([
+          Promise.allSettled([drained, trafficAnalytics.shutdown(2000)]),
+          new Promise((resolve) => {
+            deadline = setTimeout(resolve, 2000);
+          })
+        ]).finally(() => {
+          clearTimeout(deadline);
+          requestIntelligence.close?.();
+          server.closeAllConnections?.();
+          process.exit(0);
+        });
+      };
+      process.once('SIGTERM', stop);
+      process.once('SIGINT', stop);
+    })
+    .catch(() => {
+      logEvent('error', 'server.start.failed');
+      process.exitCode = 1;
+    });
 }
 
 module.exports = {

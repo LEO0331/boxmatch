@@ -23,6 +23,10 @@ void main() {
 
     final completed = reservation.copyWith(status: ReservationStatus.completed);
     expect(completed.status, ReservationStatus.completed);
+    expect(() => completed.copyWith(status: ReservationStatus.reserved), throwsStateError);
+    expect(() => reservation.copyWith(qty: 0), throwsArgumentError);
+    expect(reservation.resolvedStatus(expiresAt), ReservationStatus.expired);
+    expect(ReservationStatusX.fromName('unknown'), ReservationStatus.expired);
 
     final map = completed.toMap();
     expect(map['listingId'], 'l1');

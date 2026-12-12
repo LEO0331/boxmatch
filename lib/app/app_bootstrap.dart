@@ -50,7 +50,6 @@ Future<AppDependencies> bootstrapApp() async {
         return user.getIdToken();
       },
     );
-    unawaited(repository.ensureSeedData());
     unawaited(_warmUpApi(apiBaseUrl));
 
     final identity = FirebaseRecipientIdentityService(

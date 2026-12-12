@@ -1,0 +1,102 @@
+{
+  "description": "Shared demo/API inventory contract; all operations occur before expiry",
+  "initialTotal": 2,
+  "steps": [
+    {
+      "op": "reserve",
+      "actor": "a",
+      "qty": 0,
+      "ok": false,
+      "remaining": 2,
+      "status": "active"
+    },
+    {
+      "op": "reserve",
+      "actor": "a",
+      "qty": -1,
+      "ok": false,
+      "remaining": 2,
+      "status": "active"
+    },
+    {
+      "op": "reserve",
+      "actor": "a",
+      "qty": 1,
+      "ok": true,
+      "remaining": 1,
+      "status": "active"
+    },
+    {
+      "op": "reserve",
+      "actor": "b",
+      "qty": 1,
+      "ok": true,
+      "remaining": 0,
+      "status": "reserved"
+    },
+    {
+      "op": "pickup",
+      "actor": "a",
+      "ok": true,
+      "remaining": 0,
+      "status": "reserved"
+    },
+    {
+      "op": "resize",
+      "total": 1,
+      "ok": false,
+      "remaining": 0,
+      "status": "reserved"
+    },
+    {
+      "op": "cancel",
+      "actor": "b",
+      "ok": true,
+      "remaining": 1,
+      "status": "active"
+    },
+    {
+      "op": "cancel",
+      "actor": "b",
+      "ok": true,
+      "remaining": 1,
+      "status": "active"
+    },
+    {
+      "op": "resize",
+      "total": 3,
+      "ok": true,
+      "remaining": 2,
+      "status": "active"
+    },
+    {
+      "op": "reserve",
+      "actor": "c",
+      "qty": 2,
+      "ok": true,
+      "remaining": 0,
+      "status": "reserved"
+    },
+    {
+      "op": "pickup",
+      "actor": "c",
+      "ok": true,
+      "remaining": 0,
+      "status": "completed"
+    },
+    {
+      "op": "cancel",
+      "actor": "c",
+      "ok": false,
+      "remaining": 0,
+      "status": "completed"
+    },
+    {
+      "op": "resize",
+      "total": 4,
+      "ok": true,
+      "remaining": 1,
+      "status": "active"
+    }
+  ]
+}

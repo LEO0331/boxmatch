@@ -102,7 +102,7 @@ void main() {
     );
 
     now = now.add(const Duration(hours: 1));
-    await repository.reconcileExpiredListings();
+    await repository.refreshAvailability();
 
     final listing = await repository.watchListing(create.listingId).first;
     expect(listing?.status, ListingStatus.expired);

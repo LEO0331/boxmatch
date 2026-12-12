@@ -26,7 +26,6 @@ void main() {
       displayNameOptional: null,
       visibility: ListingVisibility.minimal,
       status: status,
-      editTokenHash: 'hash',
       createdAt: now,
       updatedAt: now,
     );
@@ -73,6 +72,17 @@ void main() {
     expect(expired.canReserve(now), isFalse);
   });
 
+  test('rejects invalid inventory and fails closed on unknown status', () {
+    expect(
+      () => buildListing(remaining: 11, expiresAt: now.add(const Duration(hours: 2))),
+      throwsArgumentError,
+    );
+    final valid = buildListing(remaining: 2, expiresAt: now.add(const Duration(hours: 2)));
+    expect(() => valid.copyWith(quantityRemaining: -1), throwsArgumentError);
+    final parsed = Listing.fromMap({...valid.toMap(), 'status': 'unknown'}, id: valid.id);
+    expect(parsed.canReserve(now), isFalse);
+  });
+
   test('fromMap + toMap + copyWith roundtrip', () {
     final map = {
       'venueId': 'v2',
@@ -104,6 +114,6 @@ void main() {
 
     final out = updated.toMap();
     expect(out['itemType'], 'Drink');
-    expect(out['editTokenHash'], 'hash-2');
+    expect(out.containsKey('editTokenHash'), isFalse);
   });
 }
