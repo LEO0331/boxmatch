@@ -1,0 +1,14 @@
+name: Shared verification
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  backend:
+    uses: ./.github/workflows/backend-ci.yml
+  flutter:
+    uses: ./.github/workflows/flutter-ci.yml
+  firestore:
+    uses: ./.github/workflows/firestore-rules-ci.yml
+  browser:
+    uses: ./.github/workflows/traffic-web-ci.yml

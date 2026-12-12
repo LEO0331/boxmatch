@@ -16,6 +16,8 @@ BoxMatch is a deployed full-stack surplus-food matching platform for exhibitions
 - Optional direct Firestore reservation reads, short-lived UID-scoped memory snapshots, progressive listing details and bounded retries.
 - Optional privacy-conscious request intelligence, crawler verification, behavioral risk signals, local country/ASN enrichment, daily aggregates and a protected administrator dashboard with CSV export.
 
+See [engineering guardrails](docs/ops/engineering-guardrails.md) for local verification and release requirements.
+
 ## Architecture and trust boundaries
 
 See the [overall security architecture diagram / 整體資安架構](docs/SECURITY_ARCHITECTURE.md) for the complete enforcement, observation and administrator-access boundaries.

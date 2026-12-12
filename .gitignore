@@ -78,3 +78,6 @@ integration_test/test_bundle.dart
 /reports/
 /server/reports/
 /artifacts/
+
+# Generated Patrol test bundle
+/test_bundle.dart

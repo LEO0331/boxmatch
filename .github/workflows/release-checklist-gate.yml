@@ -28,7 +28,14 @@ on:
         type: boolean
         required: true
 
+permissions:
+  contents: read
+concurrency:
+  group: render-production
+  cancel-in-progress: false
 jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
   checklist-gate:
     runs-on: ubuntu-latest
     steps:
@@ -45,8 +52,8 @@ jobs:
           echo "Release checklist gate passed for ${{ inputs.target_env }}"
 
   deploy-prod:
-    if: ${{ inputs.target_env == 'production' }}
-    needs: checklist-gate
+    if: ${{ inputs.target_env == 'production' && github.ref == 'refs/heads/main' }}
+    needs: [checklist-gate, verify]
     runs-on: ubuntu-latest
     steps:
       - name: Trigger Render Deploy Hook (Production)
@@ -57,4 +64,5 @@ jobs:
             echo "Missing RENDER_DEPLOY_HOOK_URL secret" >&2
             exit 1
           fi
-          curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"
+          test "$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          curl --max-time 30 -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"

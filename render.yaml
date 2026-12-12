@@ -7,7 +7,7 @@ services:
     buildCommand: cd server && npm ci
     startCommand: cd server && npm start
     healthCheckPath: /health
-    autoDeploy: true
+    autoDeploy: false # GitHub verification must precede deployment
     envVars:
       - key: FIREBASE_PROJECT_ID
         sync: false

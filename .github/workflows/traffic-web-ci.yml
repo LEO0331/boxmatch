@@ -1,5 +1,6 @@
 name: Traffic Web CI
 on:
+  workflow_call:
   pull_request:
     paths:
       - 'lib/**'
@@ -17,21 +18,22 @@ jobs:
   browser:
     # Playwright 1.60.0 supports Ubuntu 24.04, not the current ubuntu-latest (26.04).
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         enabled: ['false', 'true']
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: '3.47.9'
           channel: stable
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
           cache: npm
-      - run: flutter pub get
+      - run: flutter pub get --enforce-lockfile
       - run: flutter build web --release --dart-define=BOXMATCH_ENABLE_TELEMETRY=${{ matrix.enabled }} --dart-define=BOXMATCH_ENABLE_TRAFFIC_ADMIN=${{ matrix.enabled }}
       - run: npm ci
       - run: npx playwright install --with-deps chromium
