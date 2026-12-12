@@ -6,7 +6,12 @@ const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
 assert.match(host || '', /^(127\.0\.0\.1|localhost):\d+$/);
 assert.match(authHost || '', /^(127\.0\.0\.1|localhost):\d+$/);
 assert.equal(process.env.GCLOUD_PROJECT, projectId);
-for (const key of ['FIREBASE_PROJECT_ID', 'FIREBASE_CLIENT_EMAIL', 'FIREBASE_PRIVATE_KEY', 'GOOGLE_APPLICATION_CREDENTIALS']) {
+for (const key of [
+  'FIREBASE_PROJECT_ID',
+  'FIREBASE_CLIENT_EMAIL',
+  'FIREBASE_PRIVATE_KEY',
+  'GOOGLE_APPLICATION_CREDENTIALS'
+]) {
   assert.ok(!process.env[key], 'Production credentials are forbidden: ' + key);
 }
 process.env.REQUIRE_ID_TOKEN = 'true';
@@ -20,7 +25,11 @@ let alice, bob;
 async function signIn() {
   const response = await fetch(
     'http://' + authHost + '/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key',
-    { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ returnSecureToken: true }) }
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ returnSecureToken: true })
+    }
   );
   assert.equal(response.status, 200);
   const body = await response.json();
@@ -29,32 +38,38 @@ async function signIn() {
 }
 
 before(async () => {
-  const cleared = await fetch('http://' + host + '/emulator/v1/projects/' + projectId + '/databases/(default)/documents', { method: 'DELETE' });
+  const cleared = await fetch(
+    'http://' + host + '/emulator/v1/projects/' + projectId + '/databases/(default)/documents',
+    { method: 'DELETE' }
+  );
   assert.equal(cleared.status, 200);
   [alice, bob] = await Promise.all([signIn(), signIn()]);
 });
 after(async () => {
   await db.terminate();
-  await require('../../server/node_modules/firebase-admin/app').deleteApp(
-    require('../../server/node_modules/firebase-admin/app').getApp()
-  );
+  const { getApp, deleteApp } = require('node:module').createRequire(
+    require.resolve('../../server/package.json')
+  )('firebase-admin/app');
+  await deleteApp(getApp());
 });
 
 async function createListing(quantityTotal) {
   const now = Date.now();
-  const response = await request(app).post('/enterprise/listings/create').send({
-    data: {
-      venueId: 'taipei-nangang-exhibition-center-hall-1',
-      pickupPointText: 'Emulator fixture',
-      itemType: 'Drink',
-      description: 'Isolated integration test',
-      quantityTotal,
-      pickupStartAt: new Date(now + 1800000).toISOString(),
-      pickupEndAt: new Date(now + 5400000).toISOString(),
-      expiresAt: new Date(now + 9000000).toISOString(),
-      visibility: 'minimal'
-    }
-  });
+  const response = await request(app)
+    .post('/enterprise/listings/create')
+    .send({
+      data: {
+        venueId: 'taipei-nangang-exhibition-center-hall-1',
+        pickupPointText: 'Emulator fixture',
+        itemType: 'Drink',
+        description: 'Isolated integration test',
+        quantityTotal,
+        pickupStartAt: new Date(now + 1800000).toISOString(),
+        pickupEndAt: new Date(now + 5400000).toISOString(),
+        expiresAt: new Date(now + 9000000).toISOString(),
+        visibility: 'minimal'
+      }
+    });
   assert.equal(response.status, 200, JSON.stringify(response.body));
   return response.body.listingId;
 }
@@ -72,13 +87,19 @@ function cancel(reservationId, user) {
 }
 async function inventory(listingId) {
   const listing = (await db.collection('listings').doc(listingId).get()).data();
-  const reservations = await db.collection('reservations').where('listingId', '==', listingId).get();
+  const reservations = await db
+    .collection('reservations')
+    .where('listingId', '==', listingId)
+    .get();
   return { listing, reservations: reservations.docs.map((doc) => doc.data()) };
 }
 
 test('real concurrent reservations allocate the last unit only once; owner cancellation releases it once', async () => {
   const listingId = await createListing(1);
-  const results = await Promise.all([reserve(listingId, alice, 'last-a'), reserve(listingId, bob, 'last-b')]);
+  const results = await Promise.all([
+    reserve(listingId, alice, 'last-a'),
+    reserve(listingId, bob, 'last-b')
+  ]);
   assert.deepEqual(results.map((result) => result.status).sort(), [200, 400]);
   const winnerIndex = results.findIndex((result) => result.status === 200);
   const winner = winnerIndex === 0 ? alice : bob;
@@ -89,8 +110,14 @@ test('real concurrent reservations allocate the last unit only once; owner cance
   assert.equal(state.reservations.length, 1);
   assert.equal(state.reservations[0].claimerUid, winner.uid);
   assert.equal((await cancel(reservationId, other)).status, 400);
-  const cancellations = await Promise.all([cancel(reservationId, winner), cancel(reservationId, winner)]);
-  assert.deepEqual(cancellations.map((result) => result.status), [200, 200]);
+  const cancellations = await Promise.all([
+    cancel(reservationId, winner),
+    cancel(reservationId, winner)
+  ]);
+  assert.deepEqual(
+    cancellations.map((result) => result.status),
+    [200, 200]
+  );
   state = await inventory(listingId);
   assert.equal(state.listing.quantityRemaining, 1);
   assert.equal(state.reservations[0].status, 'cancelled');
@@ -98,8 +125,14 @@ test('real concurrent reservations allocate the last unit only once; owner cance
 
 test('concurrent identical operation keys return one reservation and decrement stock once', async () => {
   const listingId = await createListing(2);
-  const results = await Promise.all([reserve(listingId, alice, 'same-key'), reserve(listingId, alice, 'same-key')]);
-  assert.deepEqual(results.map((result) => result.status), [200, 200]);
+  const results = await Promise.all([
+    reserve(listingId, alice, 'same-key'),
+    reserve(listingId, alice, 'same-key')
+  ]);
+  assert.deepEqual(
+    results.map((result) => result.status),
+    [200, 200]
+  );
   assert.equal(results[0].body.reservation.id, results[1].body.reservation.id);
   const state = await inventory(listingId);
   assert.equal(state.listing.quantityRemaining, 1);

@@ -9,7 +9,9 @@ const graph = new Map();
 const relative = (from, spec) => {
   if (!spec.startsWith('.')) return null;
   const candidate = path.posix.normalize(path.posix.join(path.posix.dirname(from), spec));
-  return [candidate, candidate + '.js', candidate + '/index.js'].find((p) => existsSync(path.join(root, p)));
+  return [candidate, candidate + '.js', candidate + '/index.js'].find((p) =>
+    existsSync(path.join(root, p))
+  );
 };
 function walk(node, visit) {
   if (!node || typeof node !== 'object') return;
@@ -18,19 +20,33 @@ function walk(node, visit) {
   for (const [key, value] of Object.entries(node)) if (key !== 'loc') walk(value, visit);
 }
 for (const file of files) {
-  if (/^(\.omx\/|playwright-report\/|test-results\/|test_bundle\.dart$)/.test(file)) errors.push('Generated artifact tracked: ' + file);
+  if (/^(\.omx\/|playwright-report\/|test-results\/|test_bundle\.dart$)/.test(file))
+    errors.push('Generated artifact tracked: ' + file);
   if (/^server\/.*\.js$/.test(file) && !file.startsWith('server/test/')) {
-    const ast = parser.parse(readFileSync(path.join(root, file), 'utf8'), { sourceType: 'unambiguous' });
+    const ast = parser.parse(readFileSync(path.join(root, file), 'utf8'), {
+      sourceType: 'unambiguous'
+    });
     const edges = [];
     walk(ast, (node) => {
-      const spec = node.type === 'CallExpression' && node.callee.name === 'require' && node.arguments[0]?.type === 'StringLiteral'
-        ? node.arguments[0].value : node.type === 'ImportDeclaration' ? node.source.value : null;
+      const spec =
+        node.type === 'CallExpression' &&
+        node.callee.name === 'require' &&
+        node.arguments[0]?.type === 'StringLiteral'
+          ? node.arguments[0].value
+          : node.type === 'ImportDeclaration'
+            ? node.source.value
+            : null;
       if (!spec) return;
       const target = relative(file, spec);
       if (!target) return;
       edges.push(target);
-      if (file.startsWith('server/observability/') && (target === 'server/index.js' || target.startsWith('server/admin/'))) errors.push(file + ' -> ' + target);
-      if (file.startsWith('server/admin/') && target === 'server/index.js') errors.push(file + ' -> ' + target);
+      if (
+        file.startsWith('server/observability/') &&
+        (target === 'server/index.js' || target.startsWith('server/admin/'))
+      )
+        errors.push(file + ' -> ' + target);
+      if (file.startsWith('server/admin/') && target === 'server/index.js')
+        errors.push(file + ' -> ' + target);
     });
     graph.set(file, edges);
   }
@@ -38,14 +54,25 @@ for (const file of files) {
     const source = readFileSync(path.join(root, file), 'utf8');
     for (const match of source.matchAll(/\b(?:import|export)\s+['"]([^'"]+)['"]/g)) {
       const spec = match[1];
-      const target = spec.startsWith('package:boxmatch/') ? 'lib/' + spec.slice(17) : relative(file, spec) || spec;
-      if (/\/data\/|\/presentation\/|^lib\/app\/|^package:(?:cloud_firestore|firebase_|flutter\/)/.test(target)) errors.push(file + ' -> ' + target);
+      const target = spec.startsWith('package:boxmatch/')
+        ? 'lib/' + spec.slice(17)
+        : relative(file, spec) || spec;
+      if (
+        /\/data\/|\/presentation\/|^lib\/app\/|^package:(?:cloud_firestore|firebase_|flutter\/)/.test(
+          target
+        )
+      )
+        errors.push(file + ' -> ' + target);
     }
   }
 }
-const active = new Set(), done = new Set();
+const active = new Set(),
+  done = new Set();
 function visit(file) {
-  if (active.has(file)) { errors.push('Circular backend dependency: ' + file); return; }
+  if (active.has(file)) {
+    errors.push('Circular backend dependency: ' + file);
+    return;
+  }
   if (done.has(file) || !graph.has(file)) return;
   active.add(file);
   for (const next of graph.get(file)) visit(next);
@@ -64,5 +91,8 @@ for (const file of graph.keys()) {
   // firebaseAdmin is a facade and the business entrypoint imports it.
   if (!reachable.has(file)) errors.push('Unreachable production module: ' + file);
 }
-if (errors.length) { console.error(errors.join('\n')); process.exit(1); }
+if (errors.length) {
+  console.error(errors.join('\n'));
+  process.exit(1);
+}
 console.log('Architecture and tracked artifact checks passed');

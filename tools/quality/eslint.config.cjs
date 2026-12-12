@@ -9,7 +9,7 @@ module.exports = [
       'no-unreachable': 'error',
       'no-unsafe-finally': 'error',
       'no-sparse-arrays': 'error',
-      'no-debugger': 'error',
-    },
-  },
+      'no-debugger': 'error'
+    }
+  }
 ];
