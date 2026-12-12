@@ -172,11 +172,18 @@ test('concurrent final pickups complete a listing only once all allocations are 
   const second = await reserve(listingId, secondUser, 'concurrent-pickup-b');
   assert.equal(first.status, 200);
   assert.equal(second.status, 200);
-  const confirm = (r) => request(app)
-    .post('/enterprise/listings/' + listingId + '/confirm-pickup')
-    .send({ token: created.token, reservationId: r.id, pickupCode: r.pickupCode });
-  const results = await Promise.all([confirm(first.body.reservation), confirm(second.body.reservation)]);
-  assert.deepEqual(results.map((result) => result.status), [200, 200]);
+  const confirm = (r) =>
+    request(app)
+      .post('/enterprise/listings/' + listingId + '/confirm-pickup')
+      .send({ token: created.token, reservationId: r.id, pickupCode: r.pickupCode });
+  const results = await Promise.all([
+    confirm(first.body.reservation),
+    confirm(second.body.reservation)
+  ]);
+  assert.deepEqual(
+    results.map((result) => result.status),
+    [200, 200]
+  );
   const state = await inventory(listingId);
   assert.equal(state.listing.status, 'completed');
   assert.equal(state.listing.quantityRemaining, 0);

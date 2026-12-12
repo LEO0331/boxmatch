@@ -2,7 +2,12 @@
 function expiryMillis(value) {
   if (value instanceof Date) return value.getTime();
   if (typeof value === 'string' || typeof value === 'number') return new Date(value).getTime();
-  if (value && typeof value === 'object' && 'toDate' in value && typeof value.toDate === 'function') {
+  if (
+    value &&
+    typeof value === 'object' &&
+    'toDate' in value &&
+    typeof value.toDate === 'function'
+  ) {
     const date = value.toDate();
     return date instanceof Date ? date.getTime() : NaN;
   }
@@ -19,10 +24,14 @@ function isExpired(value, now) {
  */
 function resolveListingStatus(input, now = new Date()) {
   const { currentStatus, expiresAt, quantityRemaining, hasUnfulfilled } = input;
-  if (!['active', 'reserved', 'expired', 'completed'].includes(String(currentStatus))) return 'expired';
+  if (!['active', 'reserved', 'expired', 'completed'].includes(String(currentStatus)))
+    return 'expired';
   if (!Number.isSafeInteger(quantityRemaining) || quantityRemaining < 0) return 'expired';
-  if (quantityRemaining === 0 && (hasUnfulfilled === false ||
-      (hasUnfulfilled === undefined && currentStatus === 'completed'))) return 'completed';
+  if (
+    quantityRemaining === 0 &&
+    (hasUnfulfilled === false || (hasUnfulfilled === undefined && currentStatus === 'completed'))
+  )
+    return 'completed';
   if (currentStatus === 'expired' || isExpired(expiresAt, now)) return 'expired';
   return quantityRemaining === 0 ? 'reserved' : 'active';
 }
