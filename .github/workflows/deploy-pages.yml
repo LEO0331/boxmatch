@@ -23,6 +23,8 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main'
     needs: verify
+    outputs:
+      manifest_digest: ${{ steps.manifest.outputs.manifest_digest }}
     permissions:
       contents: read
       pages: read
@@ -73,6 +75,10 @@ jobs:
               --dart-define=BOXMATCH_DIRECT_RESERVATION_READS="$DIRECT_RESERVATION_READS"
           fi
 
+      - name: Create release manifest and enforce budgets
+        id: manifest
+        run: python3 scripts/release_integrity.py create build/web "$GITHUB_SHA" --output "$GITHUB_OUTPUT"
+
       - name: Setup Pages
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
@@ -84,6 +90,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
@@ -92,7 +99,26 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
+      - name: Checkout release verification script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Wait for verified backend revision
+        env:
+          API_URL: ${{ secrets.BOXMATCH_API_BASE_URL || 'https://boxmatch-api.onrender.com' }}
+        run: python3 scripts/release_integrity.py api "$API_URL" "$GITHUB_SHA"
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
 
+
+  smoke:
+    needs: [build, deploy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Verify live manifest and critical assets
+        env:
+          EXPECTED_DIGEST: ${{ needs.build.outputs.manifest_digest }}
+        run: python3 scripts/release_integrity.py pages "https://leo0331.github.io/boxmatch/" "$GITHUB_SHA" --digest "$EXPECTED_DIGEST"

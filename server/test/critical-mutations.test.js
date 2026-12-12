@@ -5,8 +5,9 @@ const { checkInventory, checkLifecycle } = require('./inventory-properties');
 function mutate(moduleName, before, after, check) {
   const source = fs.readFileSync(require.resolve('../domain/' + moduleName), 'utf8');
   expect(source.includes(before)).toBe(true);
+  check(require('../domain/' + moduleName));
   const module = { exports: {} };
-  vm.runInNewContext(source.replace(before, () => after), { module, exports: module.exports });
+  vm.runInNewContext(source.replace(before, () => after), { module, exports: module.exports, Date });
   expect(() => check(module.exports)).toThrow();
 }
 test('property suite kills overbooking mutant', () => {

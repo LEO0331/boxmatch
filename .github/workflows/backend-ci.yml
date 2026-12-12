@@ -76,5 +76,9 @@ jobs:
       - name: Run backend tests
         run: npm test
 
+      - name: Release integrity tests
+        working-directory: .
+        run: python3 -m unittest discover -s scripts -p test_release_integrity.py
+
       - name: Audit production dependencies (high and critical)
         run: npm audit --omit=dev --audit-level=high

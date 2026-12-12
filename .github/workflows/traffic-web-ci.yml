@@ -35,6 +35,7 @@ jobs:
           cache: npm
       - run: flutter pub get --enforce-lockfile
       - run: flutter build web --release --dart-define=BOXMATCH_ENABLE_TELEMETRY=${{ matrix.enabled }} --dart-define=BOXMATCH_ENABLE_TRAFFIC_ADMIN=${{ matrix.enabled }}
+      - run: python3 scripts/release_integrity.py create build/web "$GITHUB_SHA"
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e:web

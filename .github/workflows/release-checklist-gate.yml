@@ -54,8 +54,10 @@ jobs:
   deploy-prod:
     if: ${{ inputs.target_env == 'production' && github.ref == 'refs/heads/main' }}
     needs: [checklist-gate, verify]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Trigger Render Deploy Hook (Production)
         env:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
@@ -66,3 +68,7 @@ jobs:
           fi
           test "$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           curl --max-time 30 -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"
+      - name: Verify exact live backend revision
+        env:
+          API_URL: ${{ secrets.BOXMATCH_API_BASE_URL || 'https://boxmatch-api.onrender.com' }}
+        run: python3 scripts/release_integrity.py api "$API_URL" "$GITHUB_SHA"
