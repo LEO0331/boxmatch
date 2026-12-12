@@ -352,7 +352,9 @@ class InMemorySurplusRepository implements SurplusRepository {
     if (reservation == null || reservation.listingId != listingId) {
       throw const ValidationException('Reservation not found.');
     }
-    if (reservation.resolvedStatus(_now()) != ReservationStatus.reserved) {
+    if (reservation.resolvedStatus(_now()) != ReservationStatus.reserved ||
+        listing.status == ListingStatus.expired ||
+        listing.isExpiredAt(_now())) {
       throw const ValidationException('Reservation is not active.');
     }
     if (reservation.pickupCode != pickupCode) {

@@ -82,9 +82,10 @@ void main() {
       try {
         switch (step['op']) {
           case 'reserve':
-            reservations[actor!] = await repository.reserveListing(
+            final reserveActor = actor!;
+            reservations[reserveActor] = await repository.reserveListing(
               listingId: created.listingId,
-              claimerUid: actor!,
+              claimerUid: reserveActor,
               qty: step['qty'] as int,
               disclaimerAccepted: true,
             );
