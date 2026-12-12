@@ -1,9 +1,11 @@
+/** @param {unknown} value @param {number} fallback @param {number} min @param {number} max */
 function boundedInteger(value, fallback, min, max) {
   if (typeof value !== 'string' || !/^\d+$/.test(value.trim())) return fallback;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : fallback;
 }
 
+/** @param {NodeJS.ProcessEnv} [env] */
 function readConfig(env = process.env) {
   const secret = typeof env.REQUEST_IP_HMAC_SECRET === 'string' ? env.REQUEST_IP_HMAC_SECRET : '';
   const secretBytes = Buffer.byteLength(secret);
@@ -51,6 +53,7 @@ function readConfig(env = process.env) {
   });
 }
 
+/** @param {unknown} value */
 function localPath(value) {
   return typeof value === 'string' && value.length <= 4096 && value.trim() &&
     !/[\x00-\x1f]/.test(value) && !value.includes('://') ? value.trim() : null;

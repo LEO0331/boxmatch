@@ -1,9 +1,12 @@
 name: Backend CI
 
 on:
+  workflow_call:
   pull_request:
     branches: [main]
     paths:
+      - "tools/quality/**"
+      - "lib/**"
       - "server/**"
       - "scripts/**"
       - "firestore.rules"
@@ -27,17 +30,18 @@ permissions:
 jobs:
   backend-test:
     name: Backend Tests (Jest)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: server
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
           cache: "npm"
@@ -46,8 +50,20 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Syntax check
-        run: npm run lint
+      - name: Install isolated quality tools
+        run: npm install --prefix ../tools/quality --ignore-scripts --no-audit --no-fund
+
+      - name: Syntax and semantic lint
+        run: npm run lint && ../tools/quality/node_modules/.bin/eslint --config ../tools/quality/eslint.config.cjs . ../scripts
+
+      - name: Incremental type checking
+        run: ../tools/quality/node_modules/.bin/tsc -p tsconfig.check.json
+
+      - name: Architecture and tracked artifact guard
+        run: node ../tools/quality/architecture.cjs
+
+      - name: JavaScript formatting (new or changed files)
+        run: node ../tools/quality/format.cjs js
 
       - name: Run backend tests
         run: npm test
