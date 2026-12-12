@@ -12,6 +12,8 @@
     ]
   },
   "files": [
-    "observability/config.js"
+    "observability/config.js",
+    "domain/inventory.js",
+    "domain/lifecycle.js"
   ]
 }

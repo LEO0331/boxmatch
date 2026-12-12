@@ -3,6 +3,8 @@ const cors = require('cors');
 const express = require('express');
 const admin = require('./firebaseAdmin');
 const { readConfig } = require('./observability/config');
+const { positiveQuantity, validInventory, allocate, release, resize } = require('./domain/inventory');
+const { expiryMillis, resolveListingStatus, resolveReservationStatus } = require('./domain/lifecycle');
 const { createRequestIntelligence } = require('./observability/requestContext');
 const { createTrafficAnalytics, isTelemetryTransport } = require('./observability/trafficAnalytics');
 const { createTelemetryMiddleware } = require('./observability/telemetryEndpoint');
@@ -699,21 +701,6 @@ async function resolveEnterpriseBadges({ listingData, enterpriseVerified }) {
   return badges;
 }
 
-function resolveListingStatus({ currentStatus, expiresAt, quantityRemaining }) {
-  if (currentStatus === 'completed') {
-    return 'completed';
-  }
-  const now = nowDate();
-  const expires = expiresAt?.toDate ? expiresAt.toDate() : new Date(expiresAt);
-  if (!Number.isNaN(expires.getTime()) && expires <= now) {
-    return 'expired';
-  }
-  if (Number(quantityRemaining || 0) <= 0) {
-    return 'reserved';
-  }
-  return 'active';
-}
-
 function parseDateField(input, fieldName, errors) {
   if (input == null) return undefined;
   const d = new Date(input);
@@ -798,8 +785,8 @@ function validateAndBuildUpdate(body) {
   }
 
   if (Object.hasOwn(body, 'quantityTotal')) {
-    const q = Number(body.quantityTotal);
-    if (!Number.isInteger(q) || q <= 0) {
+    const q = body.quantityTotal;
+    if (!positiveQuantity(q)) {
       errors.push('quantityTotal must be a positive integer.');
     } else {
       payload.quantityTotal = q;
@@ -947,11 +934,11 @@ app.post('/recipient/listings/:listingId/reserve', async (req, res) => {
   try {
     const listingId = req.params.listingId;
     const claimerUid = String(req.recipientUid || '').trim();
-    const qty = Number(req.body?.qty || 0);
+    const qty = req.body?.qty;
     const disclaimerAccepted = req.body?.disclaimerAccepted === true;
     const idempotencyKey = String(req.body?.idempotencyKey || '').trim();
 
-    if (!Number.isInteger(qty) || qty <= 0) {
+    if (!positiveQuantity(qty)) {
       return errorResponse(
         res,
         400,
@@ -1022,21 +1009,18 @@ app.post('/recipient/listings/:listingId/reserve', async (req, res) => {
       }
 
       const listing = listingSnap.data() || {};
-      const expiresAt = listing.expiresAt?.toDate
-        ? listing.expiresAt.toDate()
-        : new Date(listing.expiresAt);
-      const quantityRemaining = Number(listing.quantityRemaining || 0);
-      const status = String(listing.status || 'active');
-
-      const isExpired = Number.isNaN(expiresAt.getTime()) ? false : expiresAt <= now;
-      const unavailable = isExpired || quantityRemaining < qty || status !== 'active';
+      const nextRemaining = allocate(listing, qty);
+      const status = resolveListingStatus({
+        currentStatus: listing.status, expiresAt: listing.expiresAt,
+        quantityRemaining: listing.quantityRemaining
+      }, now);
+      const unavailable = nextRemaining === null || status !== 'active';
       if (unavailable) {
         throw Object.assign(new Error('This listing is no longer available.'), {
           abuseSignal: { listingId, claimerUid, reason: 'reserve_failed_unavailable' }
         });
       }
 
-      const nextRemaining = quantityRemaining - qty;
       tx.update(listingRef, {
         quantityRemaining: nextRemaining,
         status: nextRemaining === 0 ? 'reserved' : 'active',
@@ -1221,7 +1205,7 @@ app.post('/recipient/reservations/list', async (req, res) => {
           claimerUid: data.claimerUid || claimerUid,
           qty: Number(data.qty || 0),
           pickupCode: data.pickupCode || '',
-          status: data.status || 'reserved',
+          status: resolveReservationStatus(data.status, data.expiresAt),
           createdAt: toIso(data.createdAt),
           expiresAt: toIso(data.expiresAt),
           _createdAtMs: toMillis(data.createdAt)
@@ -1265,7 +1249,7 @@ app.post('/recipient/reservations/:reservationId/cancel', async (req, res) => {
       if (String(reservation.claimerUid || '') !== claimerUid) {
         throw new Error('Reservation does not belong to this user.');
       }
-      const status = String(reservation.status || 'reserved');
+      const status = resolveReservationStatus(reservation.status, reservation.expiresAt, nowDate());
       if (status === 'cancelled') {
         return {
           idempotent: true,
@@ -1284,15 +1268,14 @@ app.post('/recipient/reservations/:reservationId/cancel', async (req, res) => {
         throw new Error('Listing not found.');
       }
       const listing = listingSnap.data() || {};
-      const qty = Number(reservation.qty || 0);
-      const currentRemaining = Number(listing.quantityRemaining || 0);
-      const quantityTotal = Number(listing.quantityTotal || 0);
-      const nextRemaining = Math.max(0, Math.min(quantityTotal, currentRemaining + qty));
+      const qty = reservation.qty;
+      const nextRemaining = release(listing, qty);
+      if (nextRemaining === null) throw new Error('Invalid stored inventory.');
       const nextStatus = resolveListingStatus({
-        currentStatus: String(listing.status || 'active'),
+        currentStatus: listing.status,
         expiresAt: listing.expiresAt,
         quantityRemaining: nextRemaining
-      });
+      }, nowDate());
 
       tx.update(reservationRef, { status: 'cancelled' });
       tx.update(listingRef, {
@@ -1491,7 +1474,7 @@ app.post('/enterprise/listings/:listingId/reservations', async (req, res) => {
           claimerUid: data.claimerUid || '',
           qty: Number(data.qty || 0),
           pickupCode: data.pickupCode || '',
-          status: data.status || 'reserved',
+          status: resolveReservationStatus(data.status, data.expiresAt),
           createdAt: toIso(data.createdAt),
           expiresAt: toIso(data.expiresAt),
           _createdAtMs: toMillis(data.createdAt)
@@ -1559,14 +1542,31 @@ app.post('/enterprise/listings/:listingId/update', async (req, res) => {
       const enterpriseBadges = await resolveEnterpriseBadges({
         listingData: { ...merged, enterpriseKey: metadata.enterpriseKey }, enterpriseVerified
       });
-      const updateDoc = { ...payload, enterpriseVerified, enterpriseBadges, updatedAt: nowDate() };
-      if (Object.hasOwn(payload, 'quantityTotal')) {
-        const allocated = Number(existing.quantityTotal) - Number(existing.quantityRemaining);
-        if (payload.quantityTotal < allocated) return { status: 400, error: 'Quantity cannot be lower than allocated stock.', code: 'VALIDATION_UPDATE_LISTING_FAILED' };
-        updateDoc.quantityRemaining = payload.quantityTotal - allocated;
-        updateDoc.status = resolveListingStatus({ currentStatus: existing.status,
-          expiresAt: merged.expiresAt, quantityRemaining: updateDoc.quantityRemaining });
+      const now = nowDate();
+      if (!validInventory(existing)) throw new Error('Invalid stored inventory.');
+      const allocated = existing.quantityTotal - existing.quantityRemaining;
+      const deadlineChanged = Object.hasOwn(payload, 'expiresAt') &&
+        expiryMillis(existing.expiresAt) !== expiryMillis(payload.expiresAt);
+      if (deadlineChanged && allocated > 0) {
+        return { status: 400, error: 'Expiry cannot change after stock is allocated.', code: 'VALIDATION_UPDATE_LISTING_FAILED' };
       }
+      const updateDoc = { ...payload, enterpriseVerified, enterpriseBadges, updatedAt: now };
+      let remaining = existing.quantityRemaining;
+      let hasUnfulfilled;
+      if (Object.hasOwn(payload, 'quantityTotal')) {
+        remaining = resize(existing, payload.quantityTotal);
+        if (remaining === null) return { status: 400, error: 'Quantity cannot be lower than allocated stock.', code: 'VALIDATION_UPDATE_LISTING_FAILED' };
+        updateDoc.quantityRemaining = remaining;
+        if (remaining === 0) {
+          const pending = await tx.get(db.collection(RESERVATIONS)
+            .where('listingId', '==', listingId).where('status', 'in', ['reserved', 'expired']).limit(1));
+          hasUnfulfilled = pending.size > 0;
+        }
+      }
+      updateDoc.status = resolveListingStatus({
+        currentStatus: deadlineChanged && allocated === 0 ? 'active' : existing.status,
+        expiresAt: merged.expiresAt, quantityRemaining: remaining, hasUnfulfilled
+      }, now);
       tx.update(verified.ref, updateDoc);
       return { fields: Object.keys(updateDoc) };
     });
@@ -1693,20 +1693,29 @@ app.post('/enterprise/listings/:listingId/confirm-pickup', async (req, res) => {
       if (reservationData.listingId !== listingId) {
         throw new Error('Reservation does not match listing.');
       }
-      if (reservationData.status !== 'reserved') {
+      const now = nowDate();
+      if (resolveReservationStatus(reservationData.status, reservationData.expiresAt, now) !== 'reserved') {
         throw new Error('Reservation is not active.');
       }
       if (String(reservationData.pickupCode || '') !== String(pickupCode || '')) {
         throw Object.assign(new Error('Pickup code does not match.'), { abuseSignal: { listingId, reason: 'pickup_code_mismatch' } });
       }
 
-      tx.update(reservationRef, { status: 'completed' });
-      if (Number(listingData.quantityRemaining || 0) === 0) {
-        tx.update(listingRef, {
-          status: 'completed',
-          updatedAt: nowDate()
-        });
+      if (!validInventory(listingData) || !positiveQuantity(reservationData.qty)) {
+        throw new Error('Invalid stored inventory.');
       }
+      let hasUnfulfilled;
+      if (listingData.quantityRemaining === 0) {
+        const pending = await tx.get(db.collection(RESERVATIONS)
+          .where('listingId', '==', listingId).where('status', 'in', ['reserved', 'expired']).limit(2));
+        hasUnfulfilled = pending.docs.some((doc) => doc.id !== reservationId);
+      }
+      const nextStatus = resolveListingStatus({
+        currentStatus: listingData.status, expiresAt: listingData.expiresAt,
+        quantityRemaining: listingData.quantityRemaining, hasUnfulfilled
+      }, now);
+      tx.update(reservationRef, { status: 'completed' });
+      tx.update(listingRef, { status: nextStatus, updatedAt: now });
 
       return {
         venueId: listingData.venueId || null,

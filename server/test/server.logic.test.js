@@ -19,7 +19,7 @@ describe('server pure logic', () => {
       __test.resolveListingStatus({
         currentStatus: 'completed',
         expiresAt: new Date(Date.now() + 100000),
-        quantityRemaining: 3
+        quantityRemaining: 0
       })
     ).toBe('completed');
 
