@@ -16,6 +16,7 @@ import '../core/preferences/venue_favorites_store.dart';
 import '../core/telemetry/visit_tracker.dart';
 import '../features/surplus/data/firestore_surplus_repository.dart';
 import '../features/surplus/data/in_memory_surplus_repository.dart';
+import '../features/surplus/data/reservation_attempts.dart';
 import '../firebase_options.dart';
 import 'app_dependencies.dart';
 
@@ -39,6 +40,7 @@ Future<AppDependencies> bootstrapApp() async {
     final repository = FirestoreSurplusRepository(
       FirebaseFirestore.instance,
       apiBaseUrl: apiBaseUrl,
+      reservationAttempts: ReservationAttempts(prefs),
       currentRecipientUid: () => FirebaseAuth.instance.currentUser?.uid,
       recipientUidChanges: FirebaseAuth.instance.authStateChanges().map(
         (user) => user?.uid,
@@ -86,6 +88,9 @@ Future<AppDependencies> bootstrapApp() async {
     debugPrint(line);
     developer.log(line, name: 'BOXMATCH_ERROR');
 
+    if (!const bool.fromEnvironment('BOXMATCH_ENABLE_DEMO') && kReleaseMode) {
+      rethrow;
+    }
     final repository = InMemorySurplusRepository();
     unawaited(repository.ensureSeedData());
 

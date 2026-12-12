@@ -1,6 +1,10 @@
 /** @param {unknown} value */
 function expiryMillis(value) {
-  if (value instanceof Date) return value.getTime();
+  // Native Date values may originate in a different JavaScript realm (Jest's
+  // structuredClone, for example). Use the native brand check, not instanceof.
+  if (value && Object.prototype.toString.call(value) === '[object Date]') {
+    return Date.prototype.getTime.call(value);
+  }
   if (typeof value === 'string' || typeof value === 'number') return new Date(value).getTime();
   if (
     value &&
@@ -9,7 +13,9 @@ function expiryMillis(value) {
     typeof value.toDate === 'function'
   ) {
     const date = value.toDate();
-    return date instanceof Date ? date.getTime() : NaN;
+    return date && Object.prototype.toString.call(date) === '[object Date]'
+      ? Date.prototype.getTime.call(date)
+      : NaN;
   }
   return NaN;
 }

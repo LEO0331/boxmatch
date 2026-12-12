@@ -20,6 +20,8 @@ See [engineering guardrails](docs/ops/engineering-guardrails.md) for local verif
 
 See [domain contracts](docs/ops/domain-contracts.md) for inventory, expiration and privacy invariants.
 
+See [runtime reliability](docs/ops/runtime-reliability.md) for recovery and release checks.
+
 ## Architecture and trust boundaries
 
 See the [overall security architecture diagram / 整體資安架構](docs/SECURITY_ARCHITECTURE.md) for the complete enforcement, observation and administrator-access boundaries.
@@ -62,7 +64,7 @@ flutter run
 ## Firebase Notes
 
 The app attempts Firebase initialization first.
-If Firebase is not configured in the current environment, it automatically falls back to local in-memory demo mode so development can continue.
+Debug builds may fall back to local demo mode. Release builds fail closed unless explicitly built with BOXMATCH_ENABLE_DEMO=true.
 
 To enable Firebase mode in production:
 

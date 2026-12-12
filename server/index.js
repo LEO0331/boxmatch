@@ -3,6 +3,9 @@ const cors = require('cors');
 const express = require('express');
 const admin = require('./firebaseAdmin');
 const { readConfig } = require('./observability/config');
+const { businessTransaction, setBusinessFault } = require('./domain/business-transaction');
+const { reservationFingerprint } = require('./domain/operation-outcome');
+const { createKpiOutbox } = require('./kpi/outbox');
 const {
   positiveQuantity,
   validInventory,
@@ -74,9 +77,6 @@ const SECURITY_BUDGETS = 'security_budgets';
 const RESERVATIONS = 'reservations';
 const ABUSE_SIGNALS = 'abuse_signals';
 const IDEMPOTENCY_KEYS = 'idempotency_keys';
-const KPI_EVENTS = 'kpi_events';
-const KPI_DAILY = 'kpi_daily';
-const KPI_SUMMARY = 'kpi_summary';
 const VERIFIED_ENTERPRISES = 'verified_enterprises';
 const BADGE_RULES = 'badge_rules';
 function positiveLimit(value, fallback) {
@@ -147,90 +147,9 @@ function estimateKgFromItemType(itemType, qty) {
   return Number((Math.max(0, Number(qty) || 0) * weightPerUnit).toFixed(3));
 }
 
-async function trackKpiEvent({
-  eventType,
-  listingId,
-  reservationId = null,
-  venueId = null,
-  itemType = '',
-  qty = 0,
-  requestId = null
-}) {
-  const now = nowDate();
-  const dayKey = utcDayKey(now);
-  const quantity = Math.max(0, Number(qty) || 0);
-  const estimatedMeals = quantity;
-  const estimatedKg = estimateKgFromItemType(itemType, quantity);
-  const increments = {
-    listing_created: {
-      listing_created_count: 1,
-      listed_qty_total: quantity
-    },
-    reservation_created: {
-      reservation_created_count: 1,
-      reserved_qty_total: quantity,
-      estimated_meals_reserved_total: estimatedMeals
-    },
-    pickup_confirmed: {
-      pickup_confirmed_count: 1,
-      pickup_qty_total: quantity,
-      estimated_meals_picked_up_total: estimatedMeals,
-      estimated_kg_diverted_total: estimatedKg
-    }
-  }[eventType];
-
-  if (!increments) {
-    return;
-  }
-
-  const incrementPatch = Object.fromEntries(
-    Object.entries(increments).map(([key, value]) => [
-      key,
-      admin.firestore.FieldValue.increment(value)
-    ])
-  );
-
-  const dailyRef = db.collection(KPI_DAILY).doc(dayKey);
-  const summaryRef = db.collection(KPI_SUMMARY).doc('global');
-
-  const writes = [
-    dailyRef.set(
-      {
-        dayKey,
-        updatedAt: now,
-        ...incrementPatch
-      },
-      { merge: true }
-    ),
-    summaryRef.set(
-      {
-        updatedAt: now,
-        ...incrementPatch
-      },
-      { merge: true }
-    )
-  ];
-
-  if (process.env.ENABLE_KPI_EVENT_LOGS === 'true') {
-    writes.push(
-      db.collection(KPI_EVENTS).add({
-        eventType,
-        listingId,
-        reservationId,
-        venueId,
-        itemType,
-        qty: quantity,
-        estimatedMeals,
-        estimatedKg,
-        requestId,
-        createdAt: now,
-        dayKey
-      })
-    );
-  }
-
-  await Promise.all(writes);
-}
+const kpiOutbox = createKpiOutbox(db, admin.firestore.FieldValue, estimateKgFromItemType, (event) =>
+  logEvent('warn', event)
+);
 
 function logEvent(level, event, fields = {}) {
   const entry = {
@@ -971,7 +890,12 @@ async function verifyTokenAndFetchListing(listingId, token, req) {
 }
 
 app.get('/health', async (_req, res) => {
-  res.json({ ok: true, service: 'boxmatch-server', ts: nowDate().toISOString() });
+  res.json({
+    ok: true,
+    service: 'boxmatch-server',
+    revision: process.env.RENDER_GIT_COMMIT || null,
+    ts: nowDate().toISOString()
+  });
 });
 
 app.post('/recipient/listings/:listingId/reserve', async (req, res) => {
@@ -1016,13 +940,44 @@ app.post('/recipient/listings/:listingId/reserve', async (req, res) => {
     const idempotencyDocId = sha256(`${claimerUid}|${listingId}|${idempotencyKey}`);
     const idempotencyRef = db.collection(IDEMPOTENCY_KEYS).doc(idempotencyDocId);
 
-    const reserveResult = await db.runTransaction(async (tx) => {
+    const fingerprint = reservationFingerprint(claimerUid, listingId, qty);
+    const reserveResult = await businessTransaction(db, 'reserve', async (tx) => {
       const idempotencySnap = await tx.get(idempotencyRef);
       if (idempotencySnap.exists) {
         const data = idempotencySnap.data() || {};
         const cached = data.reservation;
-        if (data.status === 'succeeded' && cached && typeof cached === 'object') {
-          return { idempotentReplay: true, reservation: cached, metricContext: null };
+        // Legacy outcomes have the original quantity in the cached payload.
+        const reservationId = data.reservationId || cached?.id;
+        if (
+          data.status === 'succeeded' &&
+          data.listingId === listingId &&
+          data.claimerUid === claimerUid &&
+          (data.fingerprint ? data.fingerprint === fingerprint : cached?.qty === qty) &&
+          typeof reservationId === 'string'
+        ) {
+          const current = await tx.get(db.collection(RESERVATIONS).doc(reservationId));
+          const record = current.data();
+          if (
+            current.exists &&
+            record?.claimerUid === claimerUid &&
+            record.listingId === listingId &&
+            record.qty === qty
+          ) {
+            return {
+              idempotentReplay: true,
+              reservation: {
+                id: reservationId,
+                listingId,
+                claimerUid,
+                qty,
+                pickupCode: record.pickupCode,
+                status: resolveReservationStatus(record.status, record.expiresAt),
+                createdAt: toIso(record.createdAt),
+                expiresAt: toIso(record.expiresAt)
+              },
+              eventId: 'reservation_created_' + reservationId
+            };
+          }
         }
         throw new Error('Idempotency key conflict.');
       }
@@ -1036,6 +991,7 @@ app.post('/recipient/listings/:listingId/reserve', async (req, res) => {
           .where('claimerUid', '==', claimerUid)
           .where('createdAt', '>=', from)
           .where('createdAt', '<', to)
+          .limit(recipientDailyLimit)
       );
       if (recipientDailySnap.size >= recipientDailyLimit) {
         throw new Error(`Recipient daily reservation limit reached (${recipientDailyLimit}).`);
@@ -1096,45 +1052,34 @@ app.post('/recipient/listings/:listingId/reserve', async (req, res) => {
         claimerUid,
         idempotencyKeyHash: idempotencyDocId,
         status: 'succeeded',
-        reservation: reservationPayload,
+        reservationId: reservationRef.id,
+        fingerprint,
         createdAt: now,
         updatedAt: now
       });
 
-      return {
-        idempotentReplay: false,
-        reservation: reservationPayload,
-        metricContext: {
+      const eventId = kpiOutbox.enqueue(
+        tx,
+        {
+          eventType: 'reservation_created',
+          listingId,
+          reservationId: reservationRef.id,
           venueId: listing.venueId || null,
           itemType: listing.itemType || '',
           qty
-        }
-      };
+        },
+        now
+      );
+      return { idempotentReplay: false, reservation: reservationPayload, eventId };
     });
 
     if (reserveResult.idempotentReplay) {
       logEvent('info', 'recipient.reserve.idempotent_replay', {
         requestId: req.requestId,
-        listingId,
         recipientAuthMode
       });
-    } else {
-      try {
-        await trackKpiEvent({
-          eventType: 'reservation_created',
-          listingId,
-          reservationId: reserveResult.reservation?.id || null,
-          venueId: reserveResult.metricContext?.venueId || null,
-          itemType: reserveResult.metricContext?.itemType || '',
-          qty: reserveResult.metricContext?.qty || 0,
-          requestId: req.requestId
-        });
-      } catch (metricError) {
-        logServerError('kpi.event.write.failed', req, metricError, {
-          reasonCode: 'KPI_WRITE_FAILED_RESERVATION_CREATED'
-        });
-      }
     }
+    await kpiOutbox.settle(reserveResult.eventId);
 
     return res.json({
       ok: true,
@@ -1435,7 +1380,7 @@ app.post('/enterprise/listings/create', async (req, res) => {
       updatedAt: now
     };
 
-    const admitted = await db.runTransaction(async (tx) => {
+    const admitted = await businessTransaction(db, 'create', async (tx) => {
       const networkBudget = await tx.get(budgetRef);
       const principalBudget = await tx.get(principalBudgetRef);
       const networkCount = Number(networkBudget.data()?.count || 0);
@@ -1451,7 +1396,18 @@ app.post('/enterprise/listings/create', async (req, res) => {
       tx.set(principalBudgetRef, { count: principalCount + 1, expiresAt: endOfDay(now) });
       tx.set(listingRef, listingData);
       tx.set(privateRef, { enterpriseKey, ownerUid, editTokenHash: sha256(token), createdAt: now });
-      return true;
+      return kpiOutbox.enqueue(
+        tx,
+        {
+          eventType: 'listing_created',
+          listingId: listingRef.id,
+          reservationId: null,
+          venueId: payload.venueId || null,
+          itemType: payload.itemType || '',
+          qty: payload.quantityTotal
+        },
+        now
+      );
     });
     if (!admitted)
       return errorResponse(
@@ -1461,20 +1417,7 @@ app.post('/enterprise/listings/create', async (req, res) => {
         'UNVERIFIED_DAILY_LIMIT_REACHED'
       );
 
-    try {
-      await trackKpiEvent({
-        eventType: 'listing_created',
-        listingId: listingRef.id,
-        venueId: payload.venueId || null,
-        itemType: payload.itemType || '',
-        qty: payload.quantityTotal || 0,
-        requestId: req.requestId
-      });
-    } catch (metricError) {
-      logServerError('kpi.event.write.failed', req, metricError, {
-        reasonCode: 'KPI_WRITE_FAILED_LISTING_CREATED'
-      });
-    }
+    await kpiOutbox.settle(admitted);
 
     return res.json({ ok: true, code: 'CREATE_LISTING_SUCCESS', listingId: listingRef.id, token });
   } catch (error) {
@@ -1736,7 +1679,7 @@ app.post('/enterprise/listings/:listingId/confirm-pickup', async (req, res) => {
       return errorResponse(res, verified.code, verified.error, 'CONFIRM_PICKUP_FORBIDDEN');
     }
 
-    const confirmContext = await db.runTransaction(async (tx) => {
+    const confirmContext = await businessTransaction(db, 'pickup', async (tx) => {
       const listingRef = db.collection(LISTINGS).doc(listingId);
       const reservationRef = db.collection(RESERVATIONS).doc(reservationId);
 
@@ -1761,6 +1704,14 @@ app.post('/enterprise/listings/:listingId/confirm-pickup', async (req, res) => {
         throw new Error('Reservation does not match listing.');
       }
       const now = nowDate();
+      if (String(reservationData.pickupCode || '') !== String(pickupCode || '')) {
+        throw Object.assign(new Error('Pickup code does not match.'), {
+          abuseSignal: { listingId, reason: 'pickup_code_mismatch' }
+        });
+      }
+      if (reservationData.status === 'completed') {
+        return { replay: true, eventId: 'pickup_confirmed_' + reservationId };
+      }
       if (
         resolveReservationStatus(reservationData.status, reservationData.expiresAt, now) !==
           'reserved' ||
@@ -1768,11 +1719,6 @@ app.post('/enterprise/listings/:listingId/confirm-pickup', async (req, res) => {
         isExpired(listingData.expiresAt, now)
       ) {
         throw new Error('Reservation is not active.');
-      }
-      if (String(reservationData.pickupCode || '') !== String(pickupCode || '')) {
-        throw Object.assign(new Error('Pickup code does not match.'), {
-          abuseSignal: { listingId, reason: 'pickup_code_mismatch' }
-        });
       }
 
       if (
@@ -1805,35 +1751,30 @@ app.post('/enterprise/listings/:listingId/confirm-pickup', async (req, res) => {
       tx.update(reservationRef, { status: 'completed' });
       tx.update(listingRef, { status: nextStatus, updatedAt: now });
 
-      return {
-        venueId: listingData.venueId || null,
-        itemType: listingData.itemType || '',
-        qty: Number(reservationData.qty || 0)
-      };
+      const eventId = kpiOutbox.enqueue(
+        tx,
+        {
+          eventType: 'pickup_confirmed',
+          listingId,
+          reservationId,
+          venueId: listingData.venueId || null,
+          itemType: listingData.itemType || '',
+          qty: reservationData.qty
+        },
+        now
+      );
+      return { replay: false, eventId };
     });
 
-    try {
-      await trackKpiEvent({
-        eventType: 'pickup_confirmed',
-        listingId,
-        reservationId,
-        venueId: confirmContext?.venueId || null,
-        itemType: confirmContext?.itemType || '',
-        qty: confirmContext?.qty || 0,
-        requestId: req.requestId
-      });
-    } catch (metricError) {
-      logServerError('kpi.event.write.failed', req, metricError, {
-        reasonCode: 'KPI_WRITE_FAILED_PICKUP_CONFIRMED'
-      });
-    }
+    await kpiOutbox.settle(confirmContext.eventId);
 
     return res.json({
       ok: true,
       code: 'CONFIRM_PICKUP_SUCCESS',
       listingId,
       reservationId,
-      confirmed: true
+      confirmed: true,
+      idempotentReplay: confirmContext.replay
     });
   } catch (error) {
     if (error.abuseSignal) await recordAbuseSignal(error.abuseSignal, req);
@@ -1900,7 +1841,12 @@ async function startServer(port = Number(process.env.PORT || 8080)) {
   } catch (_) {
     /* optional analytics startup */
   }
+  // Recover committed metric events after crashes/cold starts. Bounded scan; no broker.
+  void kpiOutbox.reconcile();
+  const kpiTimer = setInterval(() => void kpiOutbox.reconcile(), 5 * 60 * 1000);
+  kpiTimer.unref();
   server.once?.('close', () => {
+    clearInterval(kpiTimer);
     void trafficAnalytics.shutdown(2000);
   });
   return server;
@@ -1941,6 +1887,8 @@ module.exports = {
   startServer,
   __test: {
     trafficAnalytics,
+    setBusinessFault,
+    reconcileKpi: kpiOutbox.reconcile,
     asNumber,
     estimateKgFromItemType,
     normalizeAlias,

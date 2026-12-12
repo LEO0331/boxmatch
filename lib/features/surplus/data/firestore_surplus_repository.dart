@@ -4,17 +4,20 @@ import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
 
-import '../../../core/utils/id_utils.dart';
 import '../domain/listing.dart';
 import '../domain/listing_input.dart';
 import '../domain/reservation.dart';
 import '../domain/surplus_exceptions.dart';
 import '../domain/venue.dart';
+import 'reservation_attempts.dart';
 import 'seed_venues.dart';
 import 'surplus_repository.dart';
 
 class FirestoreSurplusRepository
-    implements SurplusRepository, RecipientReservationReadCache {
+    implements
+        SurplusRepository,
+        RecipientReservationReadCache,
+        ReservationRecovery {
   FirestoreSurplusRepository(
     this._firestore, {
     required String apiBaseUrl,
@@ -23,6 +26,7 @@ class FirestoreSurplusRepository
     String? Function()? currentRecipientUid,
     Stream<String?>? recipientUidChanges,
     bool directReservationReads = false,
+    ReservationAttempts? reservationAttempts,
     Future<List<Reservation>> Function(String uid)? directReservationReader,
   }) : _apiBaseUrl = apiBaseUrl,
        _http = httpClient ?? http.Client(),
@@ -30,6 +34,7 @@ class FirestoreSurplusRepository
        _currentRecipientUid = currentRecipientUid,
        _recipientUidChanges = recipientUidChanges,
        _directReservationReads = directReservationReads,
+       _attempts = reservationAttempts ?? ReservationAttempts(),
        _directReservationReader = directReservationReader;
 
   final FirebaseFirestore _firestore;
@@ -39,6 +44,15 @@ class FirestoreSurplusRepository
   final String? Function()? _currentRecipientUid;
   final Stream<String?>? _recipientUidChanges;
   final bool _directReservationReads;
+  final ReservationAttempts _attempts;
+  final Set<String> _inFlightReservations = {};
+
+  @override
+  bool hasPendingReservation(String listingId) {
+    final uid = currentRecipientUid;
+    return uid != null && _attempts.pending(uid, listingId);
+  }
+
   final Future<List<Reservation>> Function(String uid)?
   _directReservationReader;
   final Map<String, Reservation> _reservationCache = {};
@@ -122,23 +136,30 @@ class FirestoreSurplusRepository
 
   @override
   Stream<List<Listing>> watchActiveListings() {
-    // Use a broad query and filter client-side to avoid composite index issues
-    // in early-stage environments. This keeps map/list pages resilient.
-    return _listingsRef.snapshots().map((snapshot) {
-      final now = DateTime.now();
-      final listings =
-          snapshot.docs
-              .map((doc) => Listing.fromMap(doc.data(), id: doc.id))
-              .where(
-                (listing) =>
-                    listing.expiresAt.isAfter(now) &&
-                    (listing.resolvedStatus(now) == ListingStatus.active ||
-                        listing.resolvedStatus(now) == ListingStatus.reserved),
-              )
-              .toList()
-            ..sort((a, b) => a.expiresAt.compareTo(b.expiresAt));
-      return listings;
-    });
+    // Public browse is a bounded earliest-expiry window; detail links still
+    // read an exact document. Re-subscription refreshes the time predicate.
+    return _listingsRef
+        .where('status', whereIn: const ['active', 'reserved', 'completed'])
+        .where('expiresAt', isGreaterThan: Timestamp.fromDate(DateTime.now()))
+        .orderBy('expiresAt')
+        .limit(100)
+        .snapshots()
+        .map((snapshot) {
+          final now = DateTime.now();
+          final listings =
+              snapshot.docs
+                  .map((doc) => Listing.fromMap(doc.data(), id: doc.id))
+                  .where(
+                    (listing) =>
+                        listing.expiresAt.isAfter(now) &&
+                        (listing.resolvedStatus(now) == ListingStatus.active ||
+                            listing.resolvedStatus(now) ==
+                                ListingStatus.reserved),
+                  )
+                  .toList()
+                ..sort((a, b) => a.expiresAt.compareTo(b.expiresAt));
+          return listings;
+        });
   }
 
   @override
@@ -327,36 +348,59 @@ class FirestoreSurplusRepository
         'Please accept the disclaimer before reserving.',
       );
     }
-    final response = await _postJson(
-      '/recipient/listings/$listingId/reserve',
-      {
-        'claimerUid': claimerUid,
-        'qty': qty,
-        'disclaimerAccepted': disclaimerAccepted,
-        'idempotencyKey': 'reserve_${randomId(length: 24)}',
-      },
-      maxAttempts: 3,
-      includeAuth: true,
-    );
-    final raw = response['reservation'];
-    if (raw is! Map) {
-      throw const ValidationException(
-        'Invalid reservation response from server.',
+    if (_currentRecipientUid != null && currentRecipientUid != claimerUid) {
+      throw const PermissionDeniedException('Recipient identity unavailable.');
+    }
+    final scope = jsonEncode([claimerUid, listingId]);
+    if (!_inFlightReservations.add(scope)) {
+      throw const ValidationException('Reservation already in progress.');
+    }
+    try {
+      final key = await _attempts.begin(claimerUid, listingId, qty);
+      final response = await _postJson(
+        '/recipient/listings/$listingId/reserve',
+        {
+          'claimerUid': claimerUid,
+          'qty': qty,
+          'disclaimerAccepted': disclaimerAccepted,
+          'idempotencyKey': key,
+        },
+        maxAttempts: 3,
+        includeAuth: true,
+        boundAuth: true,
+        expectedRecipientUid: claimerUid,
       );
+      final raw = response['reservation'];
+      if (raw is! Map) {
+        throw const ValidationException(
+          'Invalid reservation response from server.',
+        );
+      }
+      final map = Map<String, dynamic>.from(raw);
+      final id = map.remove('id') as String? ?? '';
+      if (id.isEmpty) {
+        throw const ValidationException('Reservation response missing id.');
+      }
+      final reservation = Reservation.fromMap(map, id: id).at(DateTime.now());
+      if (reservation.claimerUid != claimerUid ||
+          reservation.listingId != listingId ||
+          reservation.qty != qty ||
+          (_currentRecipientUid != null && currentRecipientUid != claimerUid)) {
+        throw const PermissionDeniedException(
+          'Unexpected reservation outcome.',
+        );
+      }
+      await _attempts.finish(claimerUid, listingId, key);
+      _syncRecipientOwner();
+      _invalidateRecipientSnapshot();
+      if (_currentRecipientUid == null ||
+          currentRecipientUid == reservation.claimerUid) {
+        _reservationCache[id] = reservation;
+      }
+      return reservation;
+    } finally {
+      _inFlightReservations.remove(scope);
     }
-    final map = Map<String, dynamic>.from(raw);
-    final id = map.remove('id') as String? ?? '';
-    if (id.isEmpty) {
-      throw const ValidationException('Reservation response missing id.');
-    }
-    final reservation = Reservation.fromMap(map, id: id);
-    _syncRecipientOwner();
-    _invalidateRecipientSnapshot();
-    if (_currentRecipientUid == null ||
-        currentRecipientUid == reservation.claimerUid) {
-      _reservationCache[id] = reservation;
-    }
-    return reservation;
   }
 
   @override
@@ -510,7 +554,7 @@ class FirestoreSurplusRepository
       'token': token,
       'reservationId': reservationId,
       'pickupCode': pickupCode,
-    });
+    }, maxAttempts: 3);
     _invalidateRecipientSnapshot();
     _reservationCache.remove(reservationId);
   }
@@ -581,6 +625,7 @@ class FirestoreSurplusRepository
     int maxAttempts = 1,
     bool includeAuth = false,
     bool boundAuth = false,
+    String? expectedRecipientUid,
   }) async {
     final uri = Uri.parse('${_apiBaseUrl.replaceAll(RegExp(r'/+$'), '')}$path');
     if (maxAttempts < 1) {
@@ -589,15 +634,25 @@ class FirestoreSurplusRepository
 
     for (var attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
+        if (expectedRecipientUid != null &&
+            _currentRecipientUid != null &&
+            currentRecipientUid != expectedRecipientUid) {
+          throw const PermissionDeniedException('Recipient identity changed.');
+        }
+        final headers = await _buildHeaders(
+          includeAuth: includeAuth,
+          boundAuth: boundAuth,
+        );
+        if (expectedRecipientUid != null &&
+            _currentRecipientUid != null &&
+            (currentRecipientUid != expectedRecipientUid ||
+                !headers.containsKey('authorization'))) {
+          throw const PermissionDeniedException(
+            'Recipient identity unavailable.',
+          );
+        }
         final response = await _http
-            .post(
-              uri,
-              headers: await _buildHeaders(
-                includeAuth: includeAuth,
-                boundAuth: boundAuth,
-              ),
-              body: jsonEncode(payload),
-            )
+            .post(uri, headers: headers, body: jsonEncode(payload))
             .timeout(_defaultTimeout);
 
         Map<String, dynamic> body = const {};

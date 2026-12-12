@@ -80,3 +80,8 @@ abstract interface class RecipientReservationReadCache {
   Stream<String?> get recipientUidChanges;
   List<Reservation>? cachedRecipientReservations(String claimerUid);
 }
+
+/// Optional capability for recovering an unresolved reservation submission.
+abstract interface class ReservationRecovery {
+  bool hasPendingReservation(String listingId);
+}

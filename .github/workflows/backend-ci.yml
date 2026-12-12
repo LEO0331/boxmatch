@@ -76,5 +76,26 @@ jobs:
       - name: Run backend tests
         run: npm test
 
+      - name: Release integrity tests
+        working-directory: .
+        run: python3 -m unittest discover -s scripts -p test_release_integrity.py
+
       - name: Audit production dependencies (high and critical)
         run: npm audit --omit=dev --audit-level=high
+
+  runtime-contracts:
+    name: Runtime contracts (focused)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci --prefix server
+      - name: Focused fault, property, model and mutation tests
+        working-directory: server
+        run: npm test -- --runTestsByPath test/runtime.recovery.test.js test/inventory.property.test.js test/lifecycle.model.test.js test/critical-mutations.test.js test/inventory.contract.test.js
+      - run: python3 -m unittest discover -s scripts -p test_release_integrity.py

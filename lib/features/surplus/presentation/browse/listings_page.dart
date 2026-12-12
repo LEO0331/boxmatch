@@ -269,6 +269,7 @@ class _ListingsPageState extends State<ListingsPage> {
                     final now = DateTime.now();
                     final listings =
                         allListings
+                            .where((listing) => listing.expiresAt.isAfter(now))
                             .where(
                               (listing) => switch (_filter) {
                                 _ListingFilterMode.all => true,

@@ -26,6 +26,14 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /idempotency_keys/{keyId} {
+      allow read, write: if false;
+    }
+
+    match /kpi_outbox/{eventId} {
+      allow read, write: if false;
+    }
+
     match /security_budgets/{budgetId} {
       allow read, write: if false;
     }
