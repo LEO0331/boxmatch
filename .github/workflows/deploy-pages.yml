@@ -21,7 +21,10 @@ jobs:
     permissions:
       contents: read
   build:
+    if: github.ref == 'refs/heads/main'
     needs: verify
+    permissions:
+      contents: read
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -78,6 +81,10 @@ jobs:
           path: build/web
 
   deploy:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

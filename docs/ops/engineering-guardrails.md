@@ -4,7 +4,7 @@ Baseline: main 3417052, 569 Jest tests and 88.23% Flutter line coverage on 2026-
 
 ## Verification
 
-Run from repository root:
+Fast local entry point: `bash tools/quality/verify.sh` (full local checks; CI separately runs browser and emulator suites). The individual steps are:
 ```sh
 npm ci --prefix server
 npm ci --prefix tools/quality --ignore-scripts --no-audit --no-fund

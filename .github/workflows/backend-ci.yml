@@ -70,7 +70,8 @@ jobs:
         run: node ../tools/quality/format.cjs js
       - name: Formatter diff on failure
         if: failure()
-        run: node ../tools/quality/format.cjs js --write && git --no-pager diff --no-ext-diff -- server scripts tools/firestore tools/e2e
+        run: |
+          node ../tools/quality/format.cjs js --print
 
       - name: Run backend tests
         run: npm test
