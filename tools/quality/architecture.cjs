@@ -45,6 +45,8 @@ for (const file of files) {
         (target === 'server/index.js' || target.startsWith('server/admin/'))
       )
         errors.push(file + ' -> ' + target);
+      if (file.startsWith('server/domain/') && !target.startsWith('server/domain/'))
+        errors.push(file + ' -> ' + target);
       if (file.startsWith('server/admin/') && target === 'server/index.js')
         errors.push(file + ' -> ' + target);
     });
@@ -66,6 +68,12 @@ for (const file of files) {
     }
   }
 }
+const publicListing = readFileSync(path.join(root, 'lib/features/surplus/domain/listing.dart'), 'utf8');
+if (/\b(?:editTokenHash|ownerUid|enterpriseKey)\b/.test(publicListing))
+  errors.push('Public listing must not contain private credential fields');
+const clientRepository = readFileSync(path.join(root, 'lib/features/surplus/data/firestore_surplus_repository.dart'), 'utf8');
+if (/\.(?:batch|runTransaction|set|update|delete)\s*\(/.test(clientRepository))
+  errors.push('Firestore client repository must not mutate business data');
 const active = new Set(),
   done = new Set();
 function visit(file) {

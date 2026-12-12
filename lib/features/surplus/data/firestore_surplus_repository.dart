@@ -83,7 +83,7 @@ class FirestoreSurplusRepository
     if (currentRecipientUid == null || currentRecipientUid != claimerUid) {
       return null;
     }
-    return _recipientSnapshot;
+    return _recipientSnapshot?.map((item) => item.at(DateTime.now())).toList(growable: false);
   }
 
   static const Duration _defaultTimeout = Duration(seconds: 8);
@@ -176,7 +176,7 @@ class FirestoreSurplusRepository
         (_currentRecipientUid == null || currentRecipientUid == cached.claimerUid)) {
       return Stream<Reservation?>.multi((controller) {
         if (_currentRecipientUid == null || currentRecipientUid == cached.claimerUid) {
-          controller.add(cached);
+          controller.add(cached.at(DateTime.now()));
         }
         final sub = docStream.listen(controller.add, onDone: controller.close);
         controller.onCancel = sub.cancel;

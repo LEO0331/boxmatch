@@ -30,6 +30,11 @@ jobs:
       - name: Dart formatting (new or changed files)
         run: node tools/quality/format.cjs dart
 
+      - name: Formatter diff on failure
+        if: failure()
+        run: |
+          node tools/quality/format.cjs dart --write
+          git --no-pager diff --no-ext-diff -- lib test patrol_test
       - name: Analyze
         run: flutter analyze --no-pub
 

@@ -28,6 +28,28 @@ void main() {
     disclaimerAccepted: true,
   );
 
+  test('expiry prevents cancellation and pickup without restoring stock', () async {
+    var clock = now;
+    final repository = InMemorySurplusRepository(now: () => clock);
+    final created = await repository.createListing(input(2));
+    final reservation = await repository.reserveListing(
+      listingId: created.listingId, claimerUid: 'alice', qty: 1, disclaimerAccepted: true,
+    );
+    clock = input(2).expiresAt;
+    await expectLater(repository.cancelReservation(
+      reservationId: reservation.id, claimerUid: 'alice',
+    ), throwsA(isA<ValidationException>()));
+    await expectLater(repository.confirmPickup(
+      listingId: created.listingId, reservationId: reservation.id,
+      token: created.editToken, pickupCode: reservation.pickupCode,
+    ), throwsA(isA<ValidationException>()));
+    await repository.refreshAvailability();
+    final listing = (await repository.watchListing(created.listingId).first)!;
+    expect(listing.quantityRemaining, 1);
+    expect(listing.status.name, 'expired');
+    expect((await repository.watchReservation(reservation.id).first)?.status, ReservationStatus.expired);
+  });
+
   test('shared inventory lifecycle contract matches demo outcomes', () async {
     final repository = InMemorySurplusRepository(now: () => now);
     final created = await repository.createListing(input(contract['initialTotal'] as int));
@@ -42,7 +64,7 @@ void main() {
           case 'reserve':
             reservations[actor!] = await repository.reserveListing(
               listingId: created.listingId,
-              claimerUid: actor,
+              claimerUid: actor!,
               qty: step['qty'] as int,
               disclaimerAccepted: true,
             );
