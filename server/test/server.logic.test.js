@@ -61,7 +61,9 @@ describe('server pure logic', () => {
 
   test('parseBearerToken extracts token', () => {
     expect(__test.parseBearerToken({ headers: {} })).toBeNull();
-    expect(__test.parseBearerToken({ headers: { authorization: 'Bearer ' + 'abc123' } })).toBe('abc123');
+    expect(__test.parseBearerToken({ headers: { authorization: 'Bearer ' + 'abc123' } })).toBe(
+      'abc123'
+    );
   });
 
   test('randomDigits generates numeric pickup code with requested length', () => {
