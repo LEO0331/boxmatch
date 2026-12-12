@@ -1,3 +1,4 @@
+import 'inventory.dart';
 import 'listing_visibility.dart';
 
 DateTime _readDateTime(Object? raw) {
@@ -30,19 +31,19 @@ extension ListingStatusX on ListingStatus {
         return value;
       }
     }
-    return ListingStatus.active;
+    return ListingStatus.expired;
   }
 }
 
-class Listing {
-  const Listing({
+final class Listing {
+  Listing({
     required this.id,
     required this.venueId,
     required this.pickupPointText,
     required this.itemType,
     required this.description,
-    required this.quantityTotal,
-    required this.quantityRemaining,
+    required int quantityTotal,
+    required int quantityRemaining,
     required this.price,
     required this.currency,
     required this.pickupStartAt,
@@ -54,18 +55,18 @@ class Listing {
     this.enterpriseBadges = const <String>[],
     required this.visibility,
     required this.status,
-    required this.editTokenHash,
     required this.createdAt,
     required this.updatedAt,
-  });
+  }) : inventory = Inventory(total: quantityTotal, remaining: quantityRemaining);
 
   final String id;
   final String venueId;
   final String pickupPointText;
   final String itemType;
   final String description;
-  final int quantityTotal;
-  final int quantityRemaining;
+  final Inventory inventory;
+  int get quantityTotal => inventory.total;
+  int get quantityRemaining => inventory.remaining;
   final double price;
   final String currency;
   final DateTime pickupStartAt;
@@ -77,7 +78,6 @@ class Listing {
   final List<String> enterpriseBadges;
   final ListingVisibility visibility;
   final ListingStatus status;
-  final String editTokenHash;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -86,10 +86,10 @@ class Listing {
   bool get hasRemaining => quantityRemaining > 0;
 
   ListingStatus resolvedStatus(DateTime now) {
-    if (status == ListingStatus.completed) {
+    if (status == ListingStatus.completed && quantityRemaining == 0) {
       return ListingStatus.completed;
     }
-    if (isExpiredAt(now)) {
+    if (status == ListingStatus.expired || isExpiredAt(now)) {
       return ListingStatus.expired;
     }
     if (quantityRemaining <= 0) {
@@ -121,7 +121,6 @@ class Listing {
     List<String>? enterpriseBadges,
     ListingVisibility? visibility,
     ListingStatus? status,
-    String? editTokenHash,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -144,7 +143,6 @@ class Listing {
       enterpriseBadges: enterpriseBadges ?? this.enterpriseBadges,
       visibility: visibility ?? this.visibility,
       status: status ?? this.status,
-      editTokenHash: editTokenHash ?? this.editTokenHash,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -169,7 +167,6 @@ class Listing {
       'enterpriseBadges': enterpriseBadges,
       'visibility': visibility.name,
       'status': status.name,
-      'editTokenHash': editTokenHash,
       'createdAt': createdAt,
       'updatedAt': updatedAt,
     };
@@ -198,7 +195,6 @@ class Listing {
           const <String>[],
       visibility: ListingVisibilityX.fromName(map['visibility'] as String?),
       status: ListingStatusX.fromName(map['status'] as String?),
-      editTokenHash: map['editTokenHash'] as String? ?? '',
       createdAt: _readDateTime(map['createdAt']),
       updatedAt: _readDateTime(map['updatedAt']),
     );

@@ -73,9 +73,9 @@ class _InstrumentedRepository extends InMemorySurplusRepository {
   }
 
   @override
-  Future<int> reconcileExpiredListings() async {
+  Future<void> refreshAvailability() async {
     reconcileCalls += 1;
-    return super.reconcileExpiredListings();
+    return super.refreshAvailability();
   }
 
   @override
@@ -175,7 +175,6 @@ Listing _forcedListing(
     enterpriseBadges: enterpriseBadges,
     visibility: ListingVisibility.minimal,
     status: status,
-    editTokenHash: 'hash',
     createdAt: now,
     updatedAt: now,
   );

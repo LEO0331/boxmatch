@@ -33,8 +33,7 @@ class _ListingsPageState extends State<ListingsPage> {
 
   void _scheduleReconcile() {
     _reconcileTimer = Timer.periodic(const Duration(minutes: 30), (_) {
-      final dependencies = AppScope.of(context);
-      dependencies.repository.reconcileExpiredListings();
+      unawaited(_manualRefresh());
     });
   }
 
@@ -46,7 +45,7 @@ class _ListingsPageState extends State<ListingsPage> {
 
   Future<void> _manualRefresh() async {
     final dependencies = AppScope.of(context);
-    await dependencies.repository.reconcileExpiredListings();
+    await dependencies.repository.refreshAvailability();
     if (mounted) {
       setState(() {});
     }

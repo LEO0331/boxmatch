@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../../../core/utils/id_utils.dart';
 import '../../../core/utils/token_utils.dart';
+import '../domain/inventory.dart';
 import '../domain/listing.dart';
 import '../domain/listing_input.dart';
 import '../domain/reservation.dart';
@@ -22,6 +23,7 @@ class InMemorySurplusRepository implements SurplusRepository {
   final DateTime Function() _now;
   final Map<String, Venue> _venues = {};
   final Map<String, Listing> _listings = {};
+  final Map<String, _ListingCredential> _credentials = {};
   final Map<String, Reservation> _reservations = {};
   final Map<String, String> _abuseSignals = {};
 
@@ -30,7 +32,6 @@ class InMemorySurplusRepository implements SurplusRepository {
   final _reservationsController =
       StreamController<List<Reservation>>.broadcast();
 
-  @override
   Future<void> ensureSeedData() async {
     _emitVenues();
   }
@@ -55,9 +56,9 @@ class InMemorySurplusRepository implements SurplusRepository {
 
   @override
   Stream<Reservation?> watchReservation(String reservationId) async* {
-    yield _reservations[reservationId];
+    yield _reservations[reservationId]?.at(_now());
     yield* _reservationsController.stream.map(
-      (_) => _reservations[reservationId],
+      (_) => _reservations[reservationId]?.at(_now()),
     );
   }
 
@@ -71,9 +72,12 @@ class InMemorySurplusRepository implements SurplusRepository {
       throw const PermissionDeniedException('Invalid edit token.');
     }
     yield _reservationsByListing(listingId);
-    yield* _reservationsController.stream.map(
-      (_) => _reservationsByListing(listingId),
-    );
+    yield* _reservationsController.stream.map((_) {
+      if (!(_credentials[listingId]?.verifies(token) ?? false)) {
+        throw const PermissionDeniedException('Invalid edit token.');
+      }
+      return _reservationsByListing(listingId);
+    });
   }
 
   @override
@@ -81,11 +85,8 @@ class InMemorySurplusRepository implements SurplusRepository {
     required String listingId,
     required String token,
   }) async {
-    final listing = _listings[listingId];
-    if (listing == null || listing.editTokenHash.isEmpty) {
-      return false;
-    }
-    return verifyTokenHash(token: token, hash: listing.editTokenHash);
+    return _listings.containsKey(listingId) &&
+        (_credentials[listingId]?.verifies(token) ?? false);
   }
 
   @override
@@ -111,11 +112,11 @@ class InMemorySurplusRepository implements SurplusRepository {
       templateId: input.templateId,
       visibility: input.visibility,
       status: ListingStatus.active,
-      editTokenHash: hashToken(token),
       createdAt: now,
       updatedAt: now,
     );
 
+    _credentials[listingId] = _ListingCredential(hashToken(token));
     _listings[listingId] = listing;
     _emitListings();
 
@@ -135,9 +136,23 @@ class InMemorySurplusRepository implements SurplusRepository {
     }
     _ensureEditable(listing, token);
 
-    final safeRemaining = listing.quantityRemaining.clamp(
-      0,
-      input.quantityTotal,
+    final safeRemaining = listing.inventory.resize(input.quantityTotal);
+    if (safeRemaining == null) {
+      throw const ValidationException('Quantity cannot be lower than allocated stock.');
+    }
+    final deadlineChanged = !listing.expiresAt.isAtSameMomentAs(input.expiresAt);
+    if (deadlineChanged && listing.inventory.allocated > 0) {
+      throw const ValidationException('Expiry cannot change after stock is allocated.');
+    }
+    final now = _now();
+    final pending = _hasUnfulfilled(listingId);
+    final status = _listingStatus(
+      listing,
+      safeRemaining,
+      input.expiresAt,
+      now,
+      hasUnfulfilled: safeRemaining == 0 ? pending : null,
+      renew: deadlineChanged && listing.inventory.allocated == 0,
     );
     _listings[listingId] = listing.copyWith(
       venueId: input.venueId,
@@ -154,10 +169,10 @@ class InMemorySurplusRepository implements SurplusRepository {
       displayNameOptional: input.displayNameOptional,
       templateId: input.templateId,
       visibility: input.visibility,
-      updatedAt: _now(),
-      status: ListingStatus.active,
+      updatedAt: now,
+      status: status,
     );
-    await reconcileExpiredListings();
+    await refreshAvailability();
     _emitListings();
   }
 
@@ -173,11 +188,8 @@ class InMemorySurplusRepository implements SurplusRepository {
     _ensureEditable(listing, token);
 
     final nextToken = generateEditToken();
-    _listings[listingId] = listing.copyWith(
-      editTokenHash: hashToken(nextToken),
-      updatedAt: _now(),
-    );
-    _emitListings();
+    _credentials[listingId] = _ListingCredential(hashToken(nextToken));
+    _emitReservations();
     return nextToken;
   }
 
@@ -192,11 +204,8 @@ class InMemorySurplusRepository implements SurplusRepository {
     }
     _ensureEditable(listing, token);
 
-    _listings[listingId] = listing.copyWith(
-      editTokenHash: '',
-      updatedAt: _now(),
-    );
-    _emitListings();
+    _credentials.remove(listingId);
+    _emitReservations();
   }
 
   @override
@@ -206,6 +215,9 @@ class InMemorySurplusRepository implements SurplusRepository {
     required int qty,
     required bool disclaimerAccepted,
   }) async {
+    if (!Inventory.isPositiveQuantity(qty)) {
+      throw const ValidationException('Quantity must be at least 1.');
+    }
     if (!disclaimerAccepted) {
       throw const ValidationException(
         'Please accept the disclaimer before reserving.',
@@ -219,7 +231,8 @@ class InMemorySurplusRepository implements SurplusRepository {
 
     final now = _now();
     final status = listing.resolvedStatus(now);
-    if (status != ListingStatus.active || listing.quantityRemaining < qty) {
+    final updatedRemaining = listing.inventory.allocate(qty);
+    if (status != ListingStatus.active || updatedRemaining == null) {
       await addAbuseSignal(
         listingId: listingId,
         claimerUid: claimerUid,
@@ -228,7 +241,6 @@ class InMemorySurplusRepository implements SurplusRepository {
       throw const ValidationException('This listing is no longer available.');
     }
 
-    final updatedRemaining = listing.quantityRemaining - qty;
     final updatedStatus = updatedRemaining == 0
         ? ListingStatus.reserved
         : ListingStatus.active;
@@ -262,6 +274,7 @@ class InMemorySurplusRepository implements SurplusRepository {
     final items =
         _reservations.values
             .where((item) => item.claimerUid == claimerUid)
+            .map((item) => item.at(_now()))
             .toList()
           ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return items;
@@ -281,7 +294,8 @@ class InMemorySurplusRepository implements SurplusRepository {
         'Reservation does not belong to you.',
       );
     }
-    if (reservation.status != ReservationStatus.reserved) {
+    if (reservation.status == ReservationStatus.cancelled) return;
+    if (reservation.resolvedStatus(_now()) != ReservationStatus.reserved) {
       throw const ValidationException('Reservation is not active.');
     }
 
@@ -291,13 +305,11 @@ class InMemorySurplusRepository implements SurplusRepository {
     }
 
     final now = _now();
-    final nextRemaining = (listing.quantityRemaining + reservation.qty).clamp(
-      0,
-      listing.quantityTotal,
-    );
-    final nextStatus = listing.isExpiredAt(now)
-        ? ListingStatus.expired
-        : (nextRemaining <= 0 ? ListingStatus.reserved : ListingStatus.active);
+    final nextRemaining = listing.inventory.release(reservation.qty);
+    if (nextRemaining == null) {
+      throw const ValidationException('Invalid stored inventory.');
+    }
+    final nextStatus = _listingStatus(listing, nextRemaining, listing.expiresAt, now);
 
     _reservations[reservationId] = reservation.copyWith(
       status: ReservationStatus.cancelled,
@@ -329,7 +341,7 @@ class InMemorySurplusRepository implements SurplusRepository {
     if (reservation == null || reservation.listingId != listingId) {
       throw const ValidationException('Reservation not found.');
     }
-    if (reservation.status != ReservationStatus.reserved) {
+    if (reservation.resolvedStatus(_now()) != ReservationStatus.reserved) {
       throw const ValidationException('Reservation is not active.');
     }
     if (reservation.pickupCode != pickupCode) {
@@ -344,18 +356,20 @@ class InMemorySurplusRepository implements SurplusRepository {
     _reservations[reservationId] = reservation.copyWith(
       status: ReservationStatus.completed,
     );
-    if (listing.quantityRemaining == 0) {
-      _listings[listingId] = listing.copyWith(
-        status: ListingStatus.completed,
-        updatedAt: _now(),
-      );
-    }
+    final now = _now();
+    _listings[listingId] = listing.copyWith(
+      status: _listingStatus(
+        listing, listing.quantityRemaining, listing.expiresAt, now,
+        hasUnfulfilled: listing.quantityRemaining == 0 ? _hasUnfulfilled(listingId) : null,
+      ),
+      updatedAt: now,
+    );
     _emitReservations();
     _emitListings();
   }
 
   @override
-  Future<int> reconcileExpiredListings() async {
+  Future<void> refreshAvailability() async {
     final now = _now();
     var updates = 0;
 
@@ -388,7 +402,6 @@ class InMemorySurplusRepository implements SurplusRepository {
       _emitReservations();
     }
 
-    return updates;
   }
 
   @override
@@ -410,7 +423,7 @@ class InMemorySurplusRepository implements SurplusRepository {
     if (input.venueId.isEmpty) {
       throw const ValidationException('Please select a venue.');
     }
-    if (input.quantityTotal <= 0) {
+    if (!Inventory.isPositiveQuantity(input.quantityTotal)) {
       throw const ValidationException('Quantity must be at least 1.');
     }
     if (!input.pickupEndAt.isAfter(input.pickupStartAt)) {
@@ -426,10 +439,30 @@ class InMemorySurplusRepository implements SurplusRepository {
   }
 
   void _ensureEditable(Listing listing, String token) {
-    if (listing.editTokenHash.isEmpty ||
-        !verifyTokenHash(token: token, hash: listing.editTokenHash)) {
+    if (!(_credentials[listing.id]?.verifies(token) ?? false)) {
       throw const PermissionDeniedException('Invalid edit token.');
     }
+  }
+
+  bool _hasUnfulfilled(String listingId) => _reservations.values.any(
+    (r) => r.listingId == listingId &&
+        (r.status == ReservationStatus.reserved || r.status == ReservationStatus.expired),
+  );
+
+  ListingStatus _listingStatus(
+    Listing listing, int remaining, DateTime expiresAt, DateTime now, {
+    bool? hasUnfulfilled, bool renew = false,
+  }) {
+    if (remaining == 0 &&
+        (hasUnfulfilled == false ||
+            (hasUnfulfilled == null && listing.status == ListingStatus.completed))) {
+      return ListingStatus.completed;
+    }
+    if ((!renew && listing.status == ListingStatus.expired) ||
+        !expiresAt.isAfter(now)) {
+      return ListingStatus.expired;
+    }
+    return remaining == 0 ? ListingStatus.reserved : ListingStatus.active;
   }
 
   List<Venue> _sortedVenues() {
@@ -455,7 +488,7 @@ class InMemorySurplusRepository implements SurplusRepository {
 
   List<Reservation> _reservationsByListing(String listingId) {
     final items =
-        _reservations.values.where((r) => r.listingId == listingId).toList()
+        _reservations.values.where((r) => r.listingId == listingId).map((r) => r.at(_now())).toList()
           ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return items;
   }
@@ -477,4 +510,11 @@ class InMemorySurplusRepository implements SurplusRepository {
   void _emitReservations() {
     _reservationsController.add(_reservations.values.toList());
   }
+}
+
+/// Demo-only credential, never part of a public Listing or its serializer.
+final class _ListingCredential {
+  const _ListingCredential(this.hash);
+  final String hash;
+  bool verifies(String token) => verifyTokenHash(token: token, hash: hash);
 }

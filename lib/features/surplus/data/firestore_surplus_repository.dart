@@ -100,26 +100,6 @@ class FirestoreSurplusRepository
       _firestore.collection('reservations');
 
   @override
-  Future<void> ensureSeedData() async {
-    try {
-      final existing = await _venuesRef.limit(1).get();
-      if (existing.docs.isNotEmpty) {
-        return;
-      }
-
-      final batch = _firestore.batch();
-      for (final venue in seededVenues) {
-        batch.set(_venuesRef.doc(venue.id), venue.toMap());
-      }
-      await batch.commit();
-    } on FirebaseException {
-      // Seed write can be blocked by Firestore rules in production.
-      // This should not force the app to fall back to local demo mode.
-      return;
-    }
-  }
-
-  @override
   Stream<List<Venue>> watchVenues() {
     return _venuesRef.snapshots().map((snapshot) {
       final venues = snapshot.docs
@@ -149,8 +129,8 @@ class FirestoreSurplusRepository
               .where(
                 (listing) =>
                     listing.expiresAt.isAfter(now) &&
-                    (listing.status == ListingStatus.active ||
-                        listing.status == ListingStatus.reserved),
+                    (listing.resolvedStatus(now) == ListingStatus.active ||
+                        listing.resolvedStatus(now) == ListingStatus.reserved),
               )
               .toList()
             ..sort((a, b) => a.expiresAt.compareTo(b.expiresAt));
@@ -178,7 +158,7 @@ class FirestoreSurplusRepository
           if (!doc.exists || doc.data() == null) {
             return null;
           }
-          final reservation = Reservation.fromMap(doc.data()!, id: doc.id);
+          final reservation = Reservation.fromMap(doc.data()!, id: doc.id).at(DateTime.now());
           if (_currentRecipientUid != null &&
               currentRecipientUid != reservation.claimerUid) {
             return null;
@@ -413,7 +393,7 @@ class FirestoreSurplusRepository
         .where('claimerUid', isEqualTo: claimerUid)
         .get(const GetOptions(source: Source.server));
     return snapshot.docs
-        .map((doc) => Reservation.fromMap(doc.data(), id: doc.id))
+        .map((doc) => Reservation.fromMap(doc.data(), id: doc.id).at(DateTime.now()))
         .toList();
   }
 
@@ -503,33 +483,9 @@ class FirestoreSurplusRepository
   }
 
   @override
-  Future<int> reconcileExpiredListings() async {
-    final now = DateTime.now();
-    final expiredListings = await _listingsRef
-        .where('expiresAt', isLessThanOrEqualTo: Timestamp.fromDate(now))
-        .where('status', whereIn: const ['active', 'reserved'])
-        .get();
-
-    var updates = 0;
-    for (final doc in expiredListings.docs) {
-      await doc.reference.update({
-        'status': ListingStatus.expired.name,
-        'updatedAt': now,
-      });
-      updates++;
-    }
-
-    final expiredReservations = await _reservationsRef
-        .where('expiresAt', isLessThanOrEqualTo: Timestamp.fromDate(now))
-        .where('status', isEqualTo: ReservationStatus.reserved.name)
-        .get();
-
-    for (final doc in expiredReservations.docs) {
-      await doc.reference.update({'status': ReservationStatus.expired.name});
-      updates++;
-    }
-
-    return updates;
+  Future<void> refreshAvailability() async {
+    // Availability is derived from timestamps on read. The API is the only
+    // authority for business mutations; refreshing never writes Firestore.
   }
 
   @override

@@ -26,7 +26,6 @@ void main() {
       displayNameOptional: null,
       visibility: ListingVisibility.minimal,
       status: status,
-      editTokenHash: 'hash',
       createdAt: now,
       updatedAt: now,
     );
@@ -104,6 +103,6 @@ void main() {
 
     final out = updated.toMap();
     expect(out['itemType'], 'Drink');
-    expect(out['editTokenHash'], 'hash-2');
+    expect(out.containsKey('editTokenHash'), isFalse);
   });
 }
