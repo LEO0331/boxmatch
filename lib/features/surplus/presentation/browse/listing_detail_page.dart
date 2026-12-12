@@ -7,6 +7,7 @@ import '../../../../core/i18n/language_menu_button.dart';
 import '../../../../core/widgets/load_error_view.dart';
 import '../../../../core/utils/date_time_formatters.dart';
 import 'reservation_confirmation_page.dart';
+import '../../../surplus/data/surplus_repository.dart';
 import '../../../surplus/domain/listing.dart';
 import '../../../surplus/domain/surplus_exceptions.dart';
 import '../../../surplus/domain/venue.dart';
@@ -27,25 +28,25 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _uidFuture ??= AppScope.of(context).identityService.ensureRecipientUid();
+    _uidFuture ??= AppScope.of(context).identityService.ensureRecipientUid()
+      .then((uid) {
+        if (mounted) setState(() {});
+        return uid;
+      });
   }
 
   Future<void> _reserve(Listing listing) async {
+    if (_busy) return;
     final accepted = await _showReserveDisclaimer();
-    if (!accepted || !mounted) {
+    if (!accepted || !mounted || _busy) {
       return;
     }
 
     final dependencies = AppScope.of(context);
-    final uid =
-        await (_uidFuture ??
-            AppScope.of(context).identityService.ensureRecipientUid());
-
-    setState(() {
-      _busy = true;
-    });
+    setState(() { _busy = true; });
 
     try {
+      final uid = await (_uidFuture ?? dependencies.identityService.ensureRecipientUid());
       final reservation = await dependencies.repository.reserveListing(
         listingId: listing.id,
         claimerUid: uid,
@@ -184,9 +185,9 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
               };
               final venue = venueMap[listing.venueId];
               final status = listing.resolvedStatus(DateTime.now());
-              final canReserve =
-                  status == ListingStatus.active &&
-                  listing.quantityRemaining > 0;
+              final pending = repository is ReservationRecovery &&
+                  (repository as ReservationRecovery).hasPendingReservation(listing.id);
+              final canReserve = pending || (status == ListingStatus.active && listing.quantityRemaining > 0);
 
               return ListView(
                 padding: const EdgeInsets.all(16),
@@ -276,7 +277,7 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.check_circle_outline),
-                    label: Text(s.reserveOneItem),
+                    label: Text(pending ? s.retry : s.reserveOneItem),
                   ),
                 ],
               );
