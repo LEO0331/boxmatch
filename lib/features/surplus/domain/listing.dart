@@ -57,7 +57,10 @@ final class Listing {
     required this.status,
     required this.createdAt,
     required this.updatedAt,
-  }) : inventory = Inventory(total: quantityTotal, remaining: quantityRemaining);
+  }) : inventory = Inventory(
+         total: quantityTotal,
+         remaining: quantityRemaining,
+       );
 
   final String id;
   final String venueId;
@@ -189,9 +192,8 @@ final class Listing {
       displayNameOptional: map['displayNameOptional'] as String?,
       templateId: map['templateId'] as String?,
       enterpriseVerified: map['enterpriseVerified'] == true,
-      enterpriseBadges: (map['enterpriseBadges'] as List?)
-              ?.whereType<String>()
-              .toList() ??
+      enterpriseBadges:
+          (map['enterpriseBadges'] as List?)?.whereType<String>().toList() ??
           const <String>[],
       visibility: ListingVisibilityX.fromName(map['visibility'] as String?),
       status: ListingStatusX.fromName(map['status'] as String?),

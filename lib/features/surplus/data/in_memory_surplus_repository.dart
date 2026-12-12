@@ -138,11 +138,17 @@ class InMemorySurplusRepository implements SurplusRepository {
 
     final safeRemaining = listing.inventory.resize(input.quantityTotal);
     if (safeRemaining == null) {
-      throw const ValidationException('Quantity cannot be lower than allocated stock.');
+      throw const ValidationException(
+        'Quantity cannot be lower than allocated stock.',
+      );
     }
-    final deadlineChanged = !listing.expiresAt.isAtSameMomentAs(input.expiresAt);
+    final deadlineChanged = !listing.expiresAt.isAtSameMomentAs(
+      input.expiresAt,
+    );
     if (deadlineChanged && listing.inventory.allocated > 0) {
-      throw const ValidationException('Expiry cannot change after stock is allocated.');
+      throw const ValidationException(
+        'Expiry cannot change after stock is allocated.',
+      );
     }
     final now = _now();
     final pending = _hasUnfulfilled(listingId);
@@ -309,7 +315,12 @@ class InMemorySurplusRepository implements SurplusRepository {
     if (nextRemaining == null) {
       throw const ValidationException('Invalid stored inventory.');
     }
-    final nextStatus = _listingStatus(listing, nextRemaining, listing.expiresAt, now);
+    final nextStatus = _listingStatus(
+      listing,
+      nextRemaining,
+      listing.expiresAt,
+      now,
+    );
 
     _reservations[reservationId] = reservation.copyWith(
       status: ReservationStatus.cancelled,
@@ -359,8 +370,13 @@ class InMemorySurplusRepository implements SurplusRepository {
     final now = _now();
     _listings[listingId] = listing.copyWith(
       status: _listingStatus(
-        listing, listing.quantityRemaining, listing.expiresAt, now,
-        hasUnfulfilled: listing.quantityRemaining == 0 ? _hasUnfulfilled(listingId) : null,
+        listing,
+        listing.quantityRemaining,
+        listing.expiresAt,
+        now,
+        hasUnfulfilled: listing.quantityRemaining == 0
+            ? _hasUnfulfilled(listingId)
+            : null,
       ),
       updatedAt: now,
     );
@@ -401,7 +417,6 @@ class InMemorySurplusRepository implements SurplusRepository {
       _emitListings();
       _emitReservations();
     }
-
   }
 
   @override
@@ -445,17 +460,24 @@ class InMemorySurplusRepository implements SurplusRepository {
   }
 
   bool _hasUnfulfilled(String listingId) => _reservations.values.any(
-    (r) => r.listingId == listingId &&
-        (r.status == ReservationStatus.reserved || r.status == ReservationStatus.expired),
+    (r) =>
+        r.listingId == listingId &&
+        (r.status == ReservationStatus.reserved ||
+            r.status == ReservationStatus.expired),
   );
 
   ListingStatus _listingStatus(
-    Listing listing, int remaining, DateTime expiresAt, DateTime now, {
-    bool? hasUnfulfilled, bool renew = false,
+    Listing listing,
+    int remaining,
+    DateTime expiresAt,
+    DateTime now, {
+    bool? hasUnfulfilled,
+    bool renew = false,
   }) {
     if (remaining == 0 &&
         (hasUnfulfilled == false ||
-            (hasUnfulfilled == null && listing.status == ListingStatus.completed))) {
+            (hasUnfulfilled == null &&
+                listing.status == ListingStatus.completed))) {
       return ListingStatus.completed;
     }
     if ((!renew && listing.status == ListingStatus.expired) ||
@@ -488,7 +510,10 @@ class InMemorySurplusRepository implements SurplusRepository {
 
   List<Reservation> _reservationsByListing(String listingId) {
     final items =
-        _reservations.values.where((r) => r.listingId == listingId).map((r) => r.at(_now())).toList()
+        _reservations.values
+            .where((r) => r.listingId == listingId)
+            .map((r) => r.at(_now()))
+            .toList()
           ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return items;
   }

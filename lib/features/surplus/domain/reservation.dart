@@ -78,7 +78,9 @@ final class Reservation {
     DateTime? createdAt,
     DateTime? expiresAt,
   }) {
-    if (status != null && status != this.status && this.status != ReservationStatus.reserved) {
+    if (status != null &&
+        status != this.status &&
+        this.status != ReservationStatus.reserved) {
       throw StateError('Terminal reservation cannot transition.');
     }
     return Reservation(
