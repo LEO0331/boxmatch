@@ -352,11 +352,6 @@ class InMemorySurplusRepository implements SurplusRepository {
     if (reservation == null || reservation.listingId != listingId) {
       throw const ValidationException('Reservation not found.');
     }
-    if (reservation.resolvedStatus(_now()) != ReservationStatus.reserved ||
-        listing.status == ListingStatus.expired ||
-        listing.isExpiredAt(_now())) {
-      throw const ValidationException('Reservation is not active.');
-    }
     if (reservation.pickupCode != pickupCode) {
       await addAbuseSignal(
         listingId: listingId,
@@ -366,6 +361,12 @@ class InMemorySurplusRepository implements SurplusRepository {
       throw const ValidationException('Pickup code does not match.');
     }
 
+    if (reservation.status == ReservationStatus.completed) return;
+    if (reservation.resolvedStatus(_now()) != ReservationStatus.reserved ||
+        listing.status == ListingStatus.expired ||
+        listing.isExpiredAt(_now())) {
+      throw const ValidationException('Reservation is not active.');
+    }
     _reservations[reservationId] = reservation.copyWith(
       status: ReservationStatus.completed,
     );
