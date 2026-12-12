@@ -5,9 +5,18 @@ function checkInventory(api) {
     for (let remaining = 0; remaining <= total; remaining++) {
       const stock = { quantityTotal: total, quantityRemaining: remaining };
       for (let qty = -1; qty <= total + 1; qty++) {
-        assert.equal(api.allocate(stock, qty), qty > 0 && qty <= remaining ? remaining - qty : null);
-        assert.equal(api.release(stock, qty), qty > 0 && qty <= total - remaining ? remaining + qty : null);
-        assert.equal(api.resize(stock, qty), qty > 0 && qty >= total - remaining ? qty - (total - remaining) : null);
+        assert.equal(
+          api.allocate(stock, qty),
+          qty > 0 && qty <= remaining ? remaining - qty : null
+        );
+        assert.equal(
+          api.release(stock, qty),
+          qty > 0 && qty <= total - remaining ? remaining + qty : null
+        );
+        assert.equal(
+          api.resize(stock, qty),
+          qty > 0 && qty >= total - remaining ? qty - (total - remaining) : null
+        );
       }
     }
   }
@@ -23,14 +32,41 @@ function checkLifecycle(api) {
   const past = new Date(now.getTime() - 1);
   for (const expiresAt of [past, now, future, null, 'invalid']) {
     for (const status of ['reserved', 'cancelled', 'completed', 'expired', 'unknown']) {
-      const expected = ['cancelled', 'completed', 'expired'].includes(status) ? status :
-        status === 'reserved' && expiresAt === future ? 'reserved' : 'expired';
+      const expected = ['cancelled', 'completed', 'expired'].includes(status)
+        ? status
+        : status === 'reserved' && expiresAt === future
+          ? 'reserved'
+          : 'expired';
       assert.equal(api.resolveReservationStatus(status, expiresAt, now), expected);
     }
   }
-  assert.equal(api.resolveListingStatus({currentStatus: 'reserved', expiresAt: future, quantityRemaining: 0, hasUnfulfilled: true}, now), 'reserved');
-  assert.equal(api.resolveListingStatus({currentStatus: 'reserved', expiresAt: future, quantityRemaining: 0, hasUnfulfilled: false}, now), 'completed');
-  assert.equal(api.resolveListingStatus({currentStatus: 'completed', expiresAt: future, quantityRemaining: 1}, now), 'active');
-  assert.equal(api.resolveListingStatus({currentStatus: 'unknown', expiresAt: future, quantityRemaining: 1}, now), 'expired');
+  assert.equal(
+    api.resolveListingStatus(
+      { currentStatus: 'reserved', expiresAt: future, quantityRemaining: 0, hasUnfulfilled: true },
+      now
+    ),
+    'reserved'
+  );
+  assert.equal(
+    api.resolveListingStatus(
+      { currentStatus: 'reserved', expiresAt: future, quantityRemaining: 0, hasUnfulfilled: false },
+      now
+    ),
+    'completed'
+  );
+  assert.equal(
+    api.resolveListingStatus(
+      { currentStatus: 'completed', expiresAt: future, quantityRemaining: 1 },
+      now
+    ),
+    'active'
+  );
+  assert.equal(
+    api.resolveListingStatus(
+      { currentStatus: 'unknown', expiresAt: future, quantityRemaining: 1 },
+      now
+    ),
+    'expired'
+  );
 }
 module.exports = { checkInventory, checkLifecycle };

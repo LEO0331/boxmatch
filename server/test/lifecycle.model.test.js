@@ -17,20 +17,25 @@ test('bounded state exploration preserves inventory and terminal transitions', (
     const allocated = slots.filter((value) => [1, 2, 4].includes(value)).length;
     expect(remaining + allocated).toBe(total);
     expect(remaining).toBeGreaterThanOrEqual(0);
-    const status = resolveListingStatus({
-      currentStatus: expired ? 'expired' : 'active',
-      expiresAt: expired ? now : future, quantityRemaining: remaining,
-      hasUnfulfilled: slots.some((value) => value === 1 || value === 4)
-    }, now);
-    if (status === 'completed') expect(slots.every((value) => [0, 2, 3].includes(value))).toBe(true);
+    const status = resolveListingStatus(
+      {
+        currentStatus: expired ? 'expired' : 'active',
+        expiresAt: expired ? now : future,
+        quantityRemaining: remaining,
+        hasUnfulfilled: slots.some((value) => value === 1 || value === 4)
+      },
+      now
+    );
+    if (status === 'completed')
+      expect(slots.every((value) => [0, 2, 3].includes(value))).toBe(true);
     if (expired) continue;
-    queue.push({ ...state, expired: true, slots: slots.map((value) => value === 1 ? 4 : value) });
+    queue.push({ ...state, expired: true, slots: slots.map((value) => (value === 1 ? 4 : value)) });
     for (let totalNext = 1; totalNext <= 3; totalNext++) {
       const value = resize(stock, totalNext);
       if (value !== null) queue.push({ ...state, total: totalNext, remaining: value });
     }
     for (let i = 0; i < slots.length; i++) {
-      const setSlot = (value) => slots.map((current, index) => index === i ? value : current);
+      const setSlot = (value) => slots.map((current, index) => (index === i ? value : current));
       if (slots[i] === 0 && allocate(stock, 1) !== null) {
         queue.push({ ...state, remaining: allocate(stock, 1), slots: setSlot(1) });
       }

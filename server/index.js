@@ -147,8 +147,9 @@ function estimateKgFromItemType(itemType, qty) {
   return Number((Math.max(0, Number(qty) || 0) * weightPerUnit).toFixed(3));
 }
 
-const kpiOutbox = createKpiOutbox(db, admin.firestore.FieldValue, estimateKgFromItemType,
-  (event) => logEvent('warn', event));
+const kpiOutbox = createKpiOutbox(db, admin.firestore.FieldValue, estimateKgFromItemType, (event) =>
+  logEvent('warn', event)
+);
 
 function logEvent(level, event, fields = {}) {
   const entry = {
@@ -889,7 +890,12 @@ async function verifyTokenAndFetchListing(listingId, token, req) {
 }
 
 app.get('/health', async (_req, res) => {
-  res.json({ ok: true, service: 'boxmatch-server', revision: process.env.RENDER_GIT_COMMIT || null, ts: nowDate().toISOString() });
+  res.json({
+    ok: true,
+    service: 'boxmatch-server',
+    revision: process.env.RENDER_GIT_COMMIT || null,
+    ts: nowDate().toISOString()
+  });
 });
 
 app.post('/recipient/listings/:listingId/reserve', async (req, res) => {
@@ -942,21 +948,32 @@ app.post('/recipient/listings/:listingId/reserve', async (req, res) => {
         const cached = data.reservation;
         // Legacy outcomes have the original quantity in the cached payload.
         const reservationId = data.reservationId || cached?.id;
-        if (data.status === 'succeeded' &&
-            data.listingId === listingId && data.claimerUid === claimerUid &&
-            (data.fingerprint ? data.fingerprint === fingerprint : cached?.qty === qty) &&
-            typeof reservationId === 'string') {
+        if (
+          data.status === 'succeeded' &&
+          data.listingId === listingId &&
+          data.claimerUid === claimerUid &&
+          (data.fingerprint ? data.fingerprint === fingerprint : cached?.qty === qty) &&
+          typeof reservationId === 'string'
+        ) {
           const current = await tx.get(db.collection(RESERVATIONS).doc(reservationId));
           const record = current.data();
-          if (current.exists && record?.claimerUid === claimerUid &&
-              record.listingId === listingId && record.qty === qty) {
+          if (
+            current.exists &&
+            record?.claimerUid === claimerUid &&
+            record.listingId === listingId &&
+            record.qty === qty
+          ) {
             return {
               idempotentReplay: true,
               reservation: {
-                id: reservationId, listingId, claimerUid, qty,
+                id: reservationId,
+                listingId,
+                claimerUid,
+                qty,
                 pickupCode: record.pickupCode,
                 status: resolveReservationStatus(record.status, record.expiresAt),
-                createdAt: toIso(record.createdAt), expiresAt: toIso(record.expiresAt)
+                createdAt: toIso(record.createdAt),
+                expiresAt: toIso(record.expiresAt)
               },
               eventId: 'reservation_created_' + reservationId
             };
@@ -1041,15 +1058,26 @@ app.post('/recipient/listings/:listingId/reserve', async (req, res) => {
         updatedAt: now
       });
 
-      const eventId = kpiOutbox.enqueue(tx, {
-        eventType: 'reservation_created', listingId, reservationId: reservationRef.id,
-        venueId: listing.venueId || null, itemType: listing.itemType || '', qty
-      }, now);
+      const eventId = kpiOutbox.enqueue(
+        tx,
+        {
+          eventType: 'reservation_created',
+          listingId,
+          reservationId: reservationRef.id,
+          venueId: listing.venueId || null,
+          itemType: listing.itemType || '',
+          qty
+        },
+        now
+      );
       return { idempotentReplay: false, reservation: reservationPayload, eventId };
     });
 
     if (reserveResult.idempotentReplay) {
-      logEvent('info', 'recipient.reserve.idempotent_replay', { requestId: req.requestId, recipientAuthMode });
+      logEvent('info', 'recipient.reserve.idempotent_replay', {
+        requestId: req.requestId,
+        recipientAuthMode
+      });
     }
     await kpiOutbox.settle(reserveResult.eventId);
 
@@ -1368,7 +1396,18 @@ app.post('/enterprise/listings/create', async (req, res) => {
       tx.set(principalBudgetRef, { count: principalCount + 1, expiresAt: endOfDay(now) });
       tx.set(listingRef, listingData);
       tx.set(privateRef, { enterpriseKey, ownerUid, editTokenHash: sha256(token), createdAt: now });
-      return kpiOutbox.enqueue(tx, { eventType: 'listing_created', listingId: listingRef.id, reservationId: null, venueId: payload.venueId || null, itemType: payload.itemType || '', qty: payload.quantityTotal }, now);
+      return kpiOutbox.enqueue(
+        tx,
+        {
+          eventType: 'listing_created',
+          listingId: listingRef.id,
+          reservationId: null,
+          venueId: payload.venueId || null,
+          itemType: payload.itemType || '',
+          qty: payload.quantityTotal
+        },
+        now
+      );
     });
     if (!admitted)
       return errorResponse(
@@ -1673,8 +1712,12 @@ app.post('/enterprise/listings/:listingId/confirm-pickup', async (req, res) => {
       if (reservationData.status === 'completed') {
         return { replay: true, eventId: 'pickup_confirmed_' + reservationId };
       }
-      if (resolveReservationStatus(reservationData.status, reservationData.expiresAt, now) !== 'reserved' ||
-          listingData.status === 'expired' || isExpired(listingData.expiresAt, now)) {
+      if (
+        resolveReservationStatus(reservationData.status, reservationData.expiresAt, now) !==
+          'reserved' ||
+        listingData.status === 'expired' ||
+        isExpired(listingData.expiresAt, now)
+      ) {
         throw new Error('Reservation is not active.');
       }
 
@@ -1708,11 +1751,18 @@ app.post('/enterprise/listings/:listingId/confirm-pickup', async (req, res) => {
       tx.update(reservationRef, { status: 'completed' });
       tx.update(listingRef, { status: nextStatus, updatedAt: now });
 
-      const eventId = kpiOutbox.enqueue(tx, {
-        eventType: 'pickup_confirmed', listingId, reservationId,
-        venueId: listingData.venueId || null, itemType: listingData.itemType || '',
-        qty: reservationData.qty
-      }, now);
+      const eventId = kpiOutbox.enqueue(
+        tx,
+        {
+          eventType: 'pickup_confirmed',
+          listingId,
+          reservationId,
+          venueId: listingData.venueId || null,
+          itemType: listingData.itemType || '',
+          qty: reservationData.qty
+        },
+        now
+      );
       return { replay: false, eventId };
     });
 

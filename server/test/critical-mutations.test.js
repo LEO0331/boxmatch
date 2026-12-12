@@ -7,14 +7,22 @@ function mutate(moduleName, before, after, check) {
   expect(source.includes(before)).toBe(true);
   check(require('../domain/' + moduleName));
   const module = { exports: {} };
-  vm.runInNewContext(source.replace(before, () => after), { module, exports: module.exports, Date });
+  vm.runInNewContext(
+    source.replace(before, () => after),
+    { module, exports: module.exports, Date }
+  );
   expect(() => check(module.exports)).toThrow();
 }
 test('property suite kills overbooking mutant', () => {
   mutate('inventory', 'qty > stock.quantityRemaining', 'false', checkInventory);
 });
 test('property suite kills cancellation overflow mutant', () => {
-  mutate('inventory', 'qty > stock.quantityTotal - stock.quantityRemaining', 'false', checkInventory);
+  mutate(
+    'inventory',
+    'qty > stock.quantityTotal - stock.quantityRemaining',
+    'false',
+    checkInventory
+  );
 });
 test('lifecycle suite kills premature completion mutant', () => {
   mutate('lifecycle', 'hasUnfulfilled === false', 'hasUnfulfilled !== false', checkLifecycle);

@@ -56,7 +56,13 @@ test('reserve rollback and lost response preserve one allocation and recover cur
   expect(replay.body.idempotentReplay).toBe(true);
   expect((await reserve(listingId, 2)).body.code).toBe('IDEMPOTENCY_KEY_CONFLICT');
   const reservation = replay.body.reservation;
-  expect((await auth(request(app).post('/recipient/reservations/' + reservation.id + '/cancel')).send({})).status).toBe(200);
+  expect(
+    (
+      await auth(request(app).post('/recipient/reservations/' + reservation.id + '/cancel')).send(
+        {}
+      )
+    ).status
+  ).toBe(200);
   const cancelled = await reserve(listingId);
   expect(cancelled.body.reservation.status).toBe('cancelled');
   expect(admin.__dump('reservations')).toHaveLength(1);
@@ -69,9 +75,10 @@ test('reserve rollback and lost response preserve one allocation and recover cur
 test('pickup replay requires current edit credential and matching code; metrics recover once', async () => {
   const created = await create();
   const reservation = (await reserve(created.listingId)).body.reservation;
-  const confirm = (token, pickupCode) => request(app)
-    .post('/enterprise/listings/' + created.listingId + '/confirm-pickup')
-    .send({ token, reservationId: reservation.id, pickupCode });
+  const confirm = (token, pickupCode) =>
+    request(app)
+      .post('/enterprise/listings/' + created.listingId + '/confirm-pickup')
+      .send({ token, reservationId: reservation.id, pickupCode });
   __test.setBusinessFault((op, phase) => {
     if (op === 'pickup' && phase === 'afterCommit') throw new Error('fixture response lost');
   });
