@@ -51,7 +51,11 @@ jobs:
         run: npm ci
 
       - name: Install isolated quality tools
-        run: npm install --prefix ../tools/quality --ignore-scripts --no-audit --no-fund
+        run: |
+          npm install --prefix ../tools/quality --ignore-scripts --no-audit --no-fund
+          echo QUALITY_LOCK_BEGIN
+          cat ../tools/quality/package-lock.json
+          echo QUALITY_LOCK_END
 
       - name: Syntax and semantic lint
         run: npm run lint && ../tools/quality/node_modules/.bin/eslint --config ../tools/quality/eslint.config.cjs . ../scripts
@@ -64,6 +68,9 @@ jobs:
 
       - name: JavaScript formatting (new or changed files)
         run: node ../tools/quality/format.cjs js
+      - name: Formatter diff on failure
+        if: failure()
+        run: node ../tools/quality/format.cjs js --write && git diff -- server scripts tools/firestore tools/e2e
 
       - name: Run backend tests
         run: npm test

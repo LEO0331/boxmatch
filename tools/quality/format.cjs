@@ -16,6 +16,6 @@ if (changed.length) {
   const command = mode === 'dart' ? 'dart' : resolve(__dirname, 'node_modules/.bin/prettier');
   const args = mode === 'dart'
     ? ['format', '--output=none', '--set-exit-if-changed']
-    : ['--check', '--single-quote', '--trailing-comma', 'none', '--print-width', '100'];
+    : [process.argv.includes('--write') ? '--write' : '--check', '--single-quote', '--trailing-comma', 'none', '--print-width', '100'];
   execFileSync(command, [...args, ...changed], { cwd: root, stdio: 'inherit' });
 }
