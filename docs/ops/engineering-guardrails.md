@@ -7,8 +7,9 @@ Baseline: main 3417052, 569 Jest tests and 88.23% Flutter line coverage on 2026-
 Run from repository root:
 ```sh
 npm ci --prefix server
-npm install --prefix tools/quality --ignore-scripts --no-audit --no-fund
-(cd server && npm run lint && ../tools/quality/node_modules/.bin/eslint --config ../tools/quality/eslint.config.cjs . ../scripts && ../tools/quality/node_modules/.bin/tsc -p tsconfig.check.json)
+npm ci --prefix tools/quality --ignore-scripts --no-audit --no-fund
+(cd server && npm run lint && ../tools/quality/node_modules/.bin/tsc -p tsconfig.check.json)
+tools/quality/node_modules/.bin/eslint --config tools/quality/eslint.config.cjs server scripts tools/quality tools/firestore tools/e2e
 node tools/quality/architecture.cjs
 node tools/quality/format.cjs js
 flutter pub get --enforce-lockfile
