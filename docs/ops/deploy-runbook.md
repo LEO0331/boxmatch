@@ -64,3 +64,9 @@ Confirm aggregation coverage, actual proxy trust, memory and Firestore quotas, R
 
 
 For the optional probe module, see [activation, privacy limits and rollback](../SECURITY_PROBE_INTELLIGENCE.md). Keep the flag false until reviewed deployment and acceptance; the existing administrator UI automatically consumes optional probe data after both components are deployed.
+
+## Recovering failed release workflows
+
+If the shared browser verification fails during Playwright's Ubuntu package installation (for example, a transient HTTP 403 from a runner package feed), retry the failed jobs on the current main revision. Chromium installation has a bounded three-attempt retry and still fails closed if dependencies cannot be installed; do not disable browser verification or bypass package signature checks.
+
+For a cascading Pages failure at the exact-backend-revision gate, restore the Render deployment first and confirm that its exact-revision health check passes. Retry the failed Pages deployment jobs for the same current main revision. If the uploaded Pages artifact is missing or expired, rerun the Pages build job and its dependent deployment and smoke jobs instead. Never deploy a stale artifact or bypass revision/digest checks. A newer main revision requires its own release workflows, not a retry of the superseded release.

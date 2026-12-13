@@ -37,7 +37,20 @@ jobs:
       - run: flutter build web --release --dart-define=BOXMATCH_ENABLE_TELEMETRY=${{ matrix.enabled }} --dart-define=BOXMATCH_ENABLE_TRAFFIC_ADMIN=${{ matrix.enabled }}
       - run: python3 scripts/release_integrity.py create build/web "$GITHUB_SHA"
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      - name: Install locked Chromium and system dependencies (bounded retry)
+        timeout-minutes: 8
+        run: |
+          for attempt in 1 2 3; do
+            if ./node_modules/.bin/playwright install --with-deps chromium; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "::warning::Playwright installation attempt $attempt failed; retrying"
+              sleep "$((attempt * 15))"
+            fi
+          done
+          echo "::error::Playwright installation failed after three attempts"
+          exit 1
       - run: npm run test:e2e:web
         env:
           BOXMATCH_E2E_TELEMETRY_ENABLED: ${{ matrix.enabled }}
